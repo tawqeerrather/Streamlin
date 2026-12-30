@@ -1,0 +1,6 @@
+{
+  "name": "Streamline",
+  "description": "Upload once, generate platform-ready captions with AI, and publish short-form video to YouTube, Instagram Reels, and Facebook Pages with scheduling and automatic retries.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

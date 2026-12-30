@@ -1,0 +1,265 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated creator or agency member profile stored per Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt"]
+    },
+    "SocialConnection": {
+      "title": "SocialConnection",
+      "description": "Server-only AES-256-GCM encrypted OAuth credentials and linked account metadata for YouTube, Instagram, and Facebook. Denied to all client SDK access.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["youtube", "instagram", "facebook"]
+        },
+        "accessToken": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "refreshToken": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "platformAccountId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "platformAccountName": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "linkedPageId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "scopesGranted": {
+          "type": "array"
+        },
+        "connectedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "platform", "accessToken", "platformAccountId", "platformAccountName", "scopesGranted", "connectedAt", "updatedAt"]
+    },
+    "VideoAsset": {
+      "title": "VideoAsset",
+      "description": "Uploaded video file metadata referencing temporary server disk storage.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["video/mp4", "video/quicktime", "video/webm"]
+        },
+        "sizeBytes": {
+          "type": "integer"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "fileDeleted": {
+          "type": "boolean"
+        },
+        "uploadedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "storagePath", "fileName", "mimeType", "sizeBytes", "durationSeconds", "uploadedAt"]
+    },
+    "PublishJob": {
+      "title": "PublishJob",
+      "description": "Platform-specific video publishing job with schedule, retry metadata, and lifecycle history.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "videoAssetId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "videoFileName": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["youtube", "instagram", "facebook"]
+        },
+        "youtubeFormat": {
+          "type": "string",
+          "enum": ["shorts", "video"]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 2200
+        },
+        "hashtags": {
+          "type": "array"
+        },
+        "scheduledAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "nextAttemptAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["queued", "uploading", "published", "failed"]
+        },
+        "platformPostId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "platformPostUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "attemptCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "videoAssetId", "platform", "caption", "hashtags", "scheduledAt", "status", "attemptCount", "createdAt", "updatedAt"]
+    },
+    "AiCaption": {
+      "title": "AiCaption",
+      "description": "Gemini-generated caption and hashtag suggestion stored per video asset and target platform.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "videoAssetId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["youtube", "instagram", "facebook"]
+        },
+        "captionText": {
+          "type": "string",
+          "maxLength": 2200
+        },
+        "hashtags": {
+          "type": "array"
+        },
+        "generatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "videoAssetId", "platform", "captionText", "hashtags", "generatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Creator account profile isolated per authenticated UID."
+    },
+    "/socialConnections/{connectionId}": {
+      "schema": { "$ref": "#/entities/SocialConnection" },
+      "description": "Server-only OAuth tokens and platform account links. Completely locked against browser access."
+    },
+    "/videoAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/VideoAsset" },
+      "description": "Uploaded video metadata created by server-side multipart upload endpoint."
+    },
+    "/publishJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/PublishJob" },
+      "description": "Per-platform publishing jobs created and processed by the server scheduler."
+    },
+    "/aiCaptions/{captionId}": {
+      "schema": { "$ref": "#/entities/AiCaption" },
+      "description": "AI-generated caption drafts associated with video assets."
+    }
+  }
+}

@@ -79,8 +79,6 @@ export async function testConnection(): Promise<void> {
   }
 }
 
-void testConnection();
-
 export async function ensureUserProfile(user: User): Promise<void> {
   if (!user.uid || !user.email) return;
   const userPath = `users/${user.uid}`;

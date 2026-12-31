@@ -212,8 +212,8 @@ function StreamlineApp() {
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
         <div className="w-full max-w-md bg-white border border-[#E2E8F0] rounded-2xl p-8 space-y-6">
           <div className="flex items-center gap-3">
-            <BrandMark className="w-8 h-8 shrink-0" />
-            <span className="text-lg font-bold tracking-tight text-[#0F172A] font-display">
+            <BrandMark className="w-10 h-10" />
+            <span className="text-xl font-bold tracking-tight text-[#0F172A] font-display">
               Streamline
             </span>
           </div>
@@ -223,11 +223,11 @@ function StreamlineApp() {
               Upload once. Publish everywhere.
             </h1>
             <p className="text-sm text-[#475569] leading-relaxed">
-              Generate platform-tailored captions with Gemini, schedule short-form video to YouTube, Instagram Reels, and Facebook Pages, and monitor every job live.
+              Generate platform-tailored captions with Gemini, schedule short-form video across 9 social platforms, and monitor every job live.
             </p>
           </div>
 
-          <div className="flex items-center gap-4 pt-1 border-t border-[#E2E8F0]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-[#E2E8F0]">
             <div className="inline-flex items-center gap-1.5 text-xs text-[#475569]">
               <PlatformIcon platform="youtube" className="w-4 h-4" />
               <span>YouTube</span>
@@ -239,6 +239,30 @@ function StreamlineApp() {
             <div className="inline-flex items-center gap-1.5 text-xs text-[#475569]">
               <PlatformIcon platform="facebook" className="w-4 h-4" />
               <span>Facebook</span>
+            </div>
+            <div className="inline-flex items-center gap-1.5 text-xs text-[#475569]">
+              <PlatformIcon platform="tiktok" className="w-4 h-4" />
+              <span>TikTok</span>
+            </div>
+            <div className="inline-flex items-center gap-1.5 text-xs text-[#475569]">
+              <PlatformIcon platform="linkedin" className="w-4 h-4" />
+              <span>LinkedIn</span>
+            </div>
+            <div className="inline-flex items-center gap-1.5 text-xs text-[#475569]">
+              <PlatformIcon platform="x" className="w-4 h-4" />
+              <span>X</span>
+            </div>
+            <div className="inline-flex items-center gap-1.5 text-xs text-[#475569]">
+              <PlatformIcon platform="pinterest" className="w-4 h-4" />
+              <span>Pinterest</span>
+            </div>
+            <div className="inline-flex items-center gap-1.5 text-xs text-[#475569]">
+              <PlatformIcon platform="threads" className="w-4 h-4" />
+              <span>Threads</span>
+            </div>
+            <div className="inline-flex items-center gap-1.5 text-xs text-[#475569]">
+              <PlatformIcon platform="snapchat" className="w-4 h-4" />
+              <span>Snapchat</span>
             </div>
           </div>
 
@@ -301,7 +325,7 @@ function StreamlineApp() {
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-[248px] md:flex-col md:fixed md:inset-y-0 bg-white border-r border-[#E2E8F0]">
         <div className="h-16 px-5 flex items-center gap-2.5 border-b border-[#E2E8F0]">
-          <BrandMark className="w-6 h-6 shrink-0" />
+          <BrandMark className="w-7 h-7" />
           <span className="text-base font-bold tracking-tight text-[#0F172A] font-display whitespace-nowrap">
             Streamline
           </span>
@@ -370,8 +394,8 @@ function StreamlineApp() {
           />
           <div className="relative w-64 max-w-[80vw] bg-white h-full flex flex-col border-r border-[#E2E8F0]">
             <div className="h-14 px-4 flex items-center justify-between border-b border-[#E2E8F0]">
-              <div className="flex items-center gap-2">
-                <BrandMark className="w-6 h-6" />
+              <div className="flex items-center gap-2.5">
+                <BrandMark className="w-7 h-7" />
                 <span className="text-base font-bold text-[#0F172A] font-display">Streamline</span>
               </div>
               <button

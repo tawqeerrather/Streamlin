@@ -10,6 +10,7 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  ALL_PLATFORMS,
   PLATFORM_CHAR_LIMITS,
   PLATFORM_LABELS,
   type ConnectionSummary,
@@ -34,7 +35,6 @@ interface UploadStudioViewProps {
 }
 
 const ACCEPTED_MIME_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
-const ALL_PLATFORMS: Platform[] = ['youtube', 'instagram', 'facebook'];
 
 function initialDrafts(): Record<Platform, PlatformDraftState> {
   return {
@@ -57,6 +57,54 @@ function initialDrafts(): Record<Platform, PlatformDraftState> {
     facebook: {
       enabled: false,
       youtubeFormat: 'video',
+      title: '',
+      caption: '',
+      hashtags: '',
+      aiGenerated: false,
+    },
+    tiktok: {
+      enabled: false,
+      youtubeFormat: 'shorts',
+      title: '',
+      caption: '',
+      hashtags: '',
+      aiGenerated: false,
+    },
+    linkedin: {
+      enabled: false,
+      youtubeFormat: 'video',
+      title: '',
+      caption: '',
+      hashtags: '',
+      aiGenerated: false,
+    },
+    x: {
+      enabled: false,
+      youtubeFormat: 'video',
+      title: '',
+      caption: '',
+      hashtags: '',
+      aiGenerated: false,
+    },
+    pinterest: {
+      enabled: false,
+      youtubeFormat: 'shorts',
+      title: '',
+      caption: '',
+      hashtags: '',
+      aiGenerated: false,
+    },
+    threads: {
+      enabled: false,
+      youtubeFormat: 'video',
+      title: '',
+      caption: '',
+      hashtags: '',
+      aiGenerated: false,
+    },
+    snapchat: {
+      enabled: false,
+      youtubeFormat: 'shorts',
       title: '',
       caption: '',
       hashtags: '',
@@ -135,6 +183,8 @@ export function UploadStudioView({
       ...prev,
       youtube: { ...prev.youtube, title: prev.youtube.title || baseName },
       facebook: { ...prev.facebook, title: prev.facebook.title || baseName },
+      linkedin: { ...prev.linkedin, title: prev.linkedin.title || baseName },
+      pinterest: { ...prev.pinterest, title: prev.pinterest.title || baseName },
     }));
 
     // Read video duration and resolution via hidden HTML5 video element
@@ -582,7 +632,7 @@ export function UploadStudioView({
             <div className="space-y-1">
               <h2 className="text-sm font-semibold text-[#0F172A]">4. Generate captions with Gemini</h2>
               <p className="text-xs text-[#64748B]">
-                Describe what happens in the video and the takeaway. Gemini writes tailored captions under 2,200 characters with 3–8 relevant hashtags per selected platform.
+                Describe what happens in the video and the takeaway. Gemini writes tailored captions and hashtags per selected platform (including concise 280-char copy for X).
               </p>
             </div>
 
@@ -649,7 +699,10 @@ export function UploadStudioView({
                       </span>
                     </div>
 
-                    {(platform === 'youtube' || platform === 'facebook') && (
+                    {(platform === 'youtube' ||
+                      platform === 'facebook' ||
+                      platform === 'linkedin' ||
+                      platform === 'pinterest') && (
                       <div className="space-y-1">
                         <label
                           htmlFor={`title-${platform}`}

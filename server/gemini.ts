@@ -19,6 +19,18 @@ const PLATFORM_GUIDANCE: Record<Platform, string> = {
     'Instagram Reels: Conversational, thumb-stopping opening line, clean skimmable body copy with a subtle engagement prompt, under 2,200 characters, plus 3 to 8 relevant hashtags.',
   facebook:
     'Facebook Page video: Friendly, community-first storytelling tone encouraging comments or shares, under 2,200 characters, plus 3 to 8 relevant hashtags.',
+  tiktok:
+    'TikTok: Punchy, high-energy hook in the first line written like a creator speaking directly to camera, concise copy under 2,200 characters, and 3 to 6 niche discovery hashtags.',
+  linkedin:
+    'LinkedIn: Crisp, insightful professional framing with a strong opening hook, short readable paragraphs, a thoughtful takeaway or question, under 2,200 characters, plus 3 to 5 relevant industry hashtags.',
+  x:
+    'X (Twitter): Very concise, sharp single-post copy strictly under 240 characters (leaving room for hashtags within the 280-character limit) and 1 to 3 relevant hashtags.',
+  pinterest:
+    'Pinterest Video Pin: Search-friendly, inspiring description strictly under 460 characters with actionable keywords and 3 to 5 relevant hashtags. Also provide a clear Pin title under 90 characters.',
+  threads:
+    'Threads: Conversational, authentic community voice inviting replies, strictly under 460 characters, plus 1 to 4 light relevant hashtags.',
+  snapchat:
+    'Snapchat: Ultra-short, energetic vertical-video caption strictly under 220 characters with 1 to 3 crisp hashtags.',
 };
 
 interface RawCaptionPayload {
@@ -45,8 +57,8 @@ export async function generatePlatformCaptions(
     '',
     'Strict rules:',
     '- Return a valid JSON object matching the schema with an entry for each requested platform.',
-    '- Keep every caption under 2,200 characters (excluding hashtags).',
-    '- Return between 3 and 8 relevant hashtags per platform, each starting with "#" and containing no spaces.',
+    '- Respect character caps: X under 240 chars, Snapchat under 220 chars, Pinterest and Threads under 460 chars, others under 2,200 chars.',
+    '- Return between 3 and 8 relevant hashtags per platform (1 to 3 for X/Snapchat, 1 to 4 for Threads), each starting with "#" and containing no spaces.',
     '- Do not use emojis excessively or include clickbait falsehoods.',
   ].join('\n');
 
@@ -72,7 +84,7 @@ export async function generatePlatformCaptions(
               properties: {
                 platform: {
                   type: 'string',
-                  enum: ['youtube', 'instagram', 'facebook'],
+                  enum: ['youtube', 'instagram', 'facebook', 'tiktok', 'linkedin', 'x', 'pinterest', 'threads', 'snapchat'],
                 },
                 title: {
                   type: 'string',
@@ -116,12 +128,21 @@ export async function generatePlatformCaptions(
       throw new Error(`Caption generation did not return content for ${platform}.`);
     }
 
-    const cleanedCaption = match.caption.trim().slice(0, 2200);
+    const maxChars =
+      platform === 'x'
+        ? 280
+        : platform === 'snapchat'
+          ? 250
+          : platform === 'pinterest' || platform === 'threads'
+            ? 500
+            : 2200;
+    const maxTags = platform === 'x' || platform === 'snapchat' ? 3 : platform === 'threads' ? 4 : 8;
+    const cleanedCaption = match.caption.trim().slice(0, maxChars);
     const cleanedHashtags = (match.hashtags ?? [])
       .map((tag) => tag.trim())
       .filter(Boolean)
       .map((tag) => (tag.startsWith('#') ? tag : `#${tag}`).replace(/\s+/g, ''))
-      .slice(0, 8);
+      .slice(0, maxTags);
 
     return {
       platform,

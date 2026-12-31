@@ -1,4 +1,25 @@
-export type Platform = 'youtube' | 'instagram' | 'facebook';
+export type Platform =
+  | 'youtube'
+  | 'instagram'
+  | 'facebook'
+  | 'tiktok'
+  | 'linkedin'
+  | 'x'
+  | 'pinterest'
+  | 'threads'
+  | 'snapchat';
+
+export const ALL_PLATFORMS: Platform[] = [
+  'youtube',
+  'instagram',
+  'facebook',
+  'tiktok',
+  'linkedin',
+  'x',
+  'pinterest',
+  'threads',
+  'snapchat',
+];
 
 export type YouTubeFormat = 'shorts' | 'video';
 
@@ -91,10 +112,22 @@ export const PLATFORM_LABELS: Record<Platform, string> = {
   youtube: 'YouTube',
   instagram: 'Instagram Reels',
   facebook: 'Facebook Page',
+  tiktok: 'TikTok',
+  linkedin: 'LinkedIn',
+  x: 'X (Twitter)',
+  pinterest: 'Pinterest',
+  threads: 'Threads',
+  snapchat: 'Snapchat',
 };
 
 export const PLATFORM_CHAR_LIMITS: Record<Platform, number> = {
   youtube: 2200,
   instagram: 2200,
   facebook: 2200,
+  tiktok: 2200,
+  linkedin: 2200,
+  x: 280,
+  pinterest: 500,
+  threads: 500,
+  snapchat: 250,
 };

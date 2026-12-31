@@ -30,6 +30,44 @@ import {
   revokeMetaPermissions,
 } from './server/oauth/instagram.ts';
 import {
+  LINKEDIN_SCOPES,
+  exchangeLinkedInCodeAndFetchAccount,
+  getLinkedInAuthUrl,
+  isLinkedInConfigured,
+} from './server/oauth/linkedin.ts';
+import {
+  PINTEREST_SCOPES,
+  exchangePinterestCodeAndFetchAccount,
+  getPinterestAuthUrl,
+  isPinterestConfigured,
+} from './server/oauth/pinterest.ts';
+import {
+  SNAPCHAT_SCOPES,
+  exchangeSnapchatCodeAndFetchAccount,
+  getSnapchatAuthUrl,
+  isSnapchatConfigured,
+} from './server/oauth/snapchat.ts';
+import {
+  THREADS_SCOPES,
+  exchangeThreadsCodeAndFetchAccount,
+  getThreadsAuthUrl,
+  isThreadsConfigured,
+} from './server/oauth/threads.ts';
+import {
+  TIKTOK_SCOPES,
+  exchangeTikTokCodeAndFetchAccount,
+  getTikTokAuthUrl,
+  isTikTokConfigured,
+  revokeTikTokToken,
+} from './server/oauth/tiktok.ts';
+import {
+  X_SCOPES,
+  exchangeXCodeAndFetchAccount,
+  getXAuthUrl,
+  isXConfigured,
+  revokeXToken,
+} from './server/oauth/x.ts';
+import {
   YOUTUBE_SCOPES,
   exchangeYouTubeCodeAndFetchChannel,
   getYouTubeAuthUrl,
@@ -40,16 +78,18 @@ import {
   STATE_COOKIE_NAME,
   consumeOAuthState,
   createOAuthState,
+  createPkcePair,
   getRedirectUri,
   renderOAuthCallbackHtml,
   verifyMediaSignature,
 } from './server/oauthHelpers.ts';
 import { startScheduler, triggerJobProcessingSoon } from './server/scheduler.ts';
-import type {
-  ConnectionSummary,
-  Platform,
-  PublishJobRecord,
-  StatusHistoryEvent,
+import {
+  ALL_PLATFORMS,
+  type ConnectionSummary,
+  type Platform,
+  type PublishJobRecord,
+  type StatusHistoryEvent,
 } from './src/types.ts';
 
 const UPLOAD_ROOT = path.resolve('tmp_uploads');
@@ -146,6 +186,66 @@ function getPlatformConfigStatus(platform: Platform) {
         'Connect the Google account that owns your YouTube channel. Requires YouTube Data API v3 enabled in Google Cloud Console.',
     };
   }
+  if (platform === 'tiktok') {
+    return {
+      configured: isTikTokConfigured(),
+      requiredEnvVars: ['TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_SECRET'],
+      scopes: TIKTOK_SCOPES,
+      callbackUrl: getRedirectUri('tiktok'),
+      setupNote:
+        'Connect a TikTok creator account. Enable Content Posting API and Login Kit in TikTok for Developers.',
+    };
+  }
+  if (platform === 'linkedin') {
+    return {
+      configured: isLinkedInConfigured(),
+      requiredEnvVars: ['LINKEDIN_CLIENT_ID', 'LINKEDIN_CLIENT_SECRET'],
+      scopes: LINKEDIN_SCOPES,
+      callbackUrl: getRedirectUri('linkedin'),
+      setupNote:
+        'Connect a LinkedIn member profile. Enable "Share on LinkedIn" and "Sign In with LinkedIn using OpenID Connect" in LinkedIn Developers.',
+    };
+  }
+  if (platform === 'x') {
+    return {
+      configured: isXConfigured(),
+      requiredEnvVars: ['X_CLIENT_ID', 'X_CLIENT_SECRET'],
+      scopes: X_SCOPES,
+      callbackUrl: getRedirectUri('x'),
+      setupNote:
+        'Connect an X (Twitter) account with OAuth 2.0 (read/write + media.write enabled) in the X Developer Portal.',
+    };
+  }
+  if (platform === 'pinterest') {
+    return {
+      configured: isPinterestConfigured(),
+      requiredEnvVars: ['PINTEREST_APP_ID', 'PINTEREST_APP_SECRET'],
+      scopes: PINTEREST_SCOPES,
+      callbackUrl: getRedirectUri('pinterest'),
+      setupNote:
+        'Connect a Pinterest creator or business account with at least one board to publish Video Pins.',
+    };
+  }
+  if (platform === 'threads') {
+    return {
+      configured: isThreadsConfigured(),
+      requiredEnvVars: ['THREADS_APP_ID', 'THREADS_APP_SECRET'],
+      scopes: THREADS_SCOPES,
+      callbackUrl: getRedirectUri('threads'),
+      setupNote:
+        'Connect a Meta Threads profile via an app with the Threads API product enabled.',
+    };
+  }
+  if (platform === 'snapchat') {
+    return {
+      configured: isSnapchatConfigured(),
+      requiredEnvVars: ['SNAPCHAT_CLIENT_ID', 'SNAPCHAT_CLIENT_SECRET'],
+      scopes: SNAPCHAT_SCOPES,
+      callbackUrl: getRedirectUri('snapchat'),
+      setupNote:
+        'Connect a Snapchat Business / Public Profile account configured in Snap Kit / Marketing API.',
+    };
+  }
   return {
     configured: isMetaConfigured(),
     requiredEnvVars: ['META_APP_ID', 'META_APP_SECRET'],
@@ -156,6 +256,10 @@ function getPlatformConfigStatus(platform: Platform) {
         ? 'Your Instagram account must be a Business or Creator account connected to a Facebook Page (Personal accounts are not supported by the Instagram Graph API).'
         : 'Lists the Facebook Pages you administer so you can choose which Page to connect.',
   };
+}
+
+function isSupportedPlatform(value: string): value is Platform {
+  return ALL_PLATFORMS.includes(value as Platform);
 }
 
 // --- Public health endpoint ---
@@ -229,7 +333,7 @@ app.get('/api/media/stream/:assetId', async (req, res) => {
 // --- Connections summary (sanitized: never returns tokens) ---
 app.get('/api/connections', requireAuth, async (req: AuthedRequest, res) => {
   const userId = req.user!.uid;
-  const platforms: Platform[] = ['youtube', 'instagram', 'facebook'];
+  const platforms: Platform[] = ALL_PLATFORMS;
 
   if (!adminDb) {
     res.status(503).json({ error: 'Firestore Admin SDK is not initialized.' });
@@ -284,7 +388,7 @@ app.get('/api/connections', requireAuth, async (req: AuthedRequest, res) => {
 // --- Disconnect social platform (revoke tokens remotely + delete Firestore doc) ---
 app.delete('/api/connections/:platform', requireAuth, async (req: AuthedRequest, res) => {
   const platform = String(req.params['platform'] || '');
-  if (platform !== 'youtube' && platform !== 'instagram' && platform !== 'facebook') {
+  if (!isSupportedPlatform(platform)) {
     res.status(400).json({ error: 'Unsupported platform.' });
     return;
   }
@@ -306,8 +410,12 @@ app.delete('/api/connections/:platform', requireAuth, async (req: AuthedRequest,
             : null;
         if (platform === 'youtube') {
           await revokeYouTubeToken(accessToken, refreshToken);
-        } else {
+        } else if (platform === 'instagram' || platform === 'facebook') {
           await revokeMetaPermissions(accessToken);
+        } else if (platform === 'tiktok') {
+          await revokeTikTokToken(accessToken);
+        } else if (platform === 'x') {
+          await revokeXToken(accessToken);
         }
       } catch {
         // Proceed with deleting stored credentials even if provider token already expired
@@ -323,11 +431,12 @@ app.delete('/api/connections/:platform', requireAuth, async (req: AuthedRequest,
 
 // --- Popup OAuth authorization URL generator ---
 app.get('/api/oauth/:platform/url', requireAuth, (req: AuthedRequest, res) => {
-  const platform = String(req.params['platform'] || '') as Platform;
-  if (platform !== 'youtube' && platform !== 'instagram' && platform !== 'facebook') {
+  const rawPlatform = String(req.params['platform'] || '');
+  if (!isSupportedPlatform(rawPlatform)) {
     res.status(400).json({ error: 'Unsupported platform.' });
     return;
   }
+  const platform: Platform = rawPlatform;
 
   const meta = getPlatformConfigStatus(platform);
   if (!meta.configured) {
@@ -337,7 +446,8 @@ app.get('/api/oauth/:platform/url', requireAuth, (req: AuthedRequest, res) => {
     return;
   }
 
-  const { state, nonce } = createOAuthState(req.user!.uid, platform);
+  const pkce = platform === 'tiktok' || platform === 'x' ? createPkcePair() : null;
+  const { state, nonce } = createOAuthState(req.user!.uid, platform, pkce?.codeVerifier);
   res.cookie(STATE_COOKIE_NAME, nonce, {
     ...STATE_COOKIE_OPTIONS,
     maxAge: 10 * 60 * 1000,
@@ -351,7 +461,31 @@ app.get('/api/oauth/:platform/url', requireAuth, (req: AuthedRequest, res) => {
     res.json({ url: getInstagramAuthUrl(state) });
     return;
   }
-  res.json({ url: getFacebookAuthUrl(state) });
+  if (platform === 'facebook') {
+    res.json({ url: getFacebookAuthUrl(state) });
+    return;
+  }
+  if (platform === 'tiktok') {
+    res.json({ url: getTikTokAuthUrl(state, pkce!.codeChallenge) });
+    return;
+  }
+  if (platform === 'linkedin') {
+    res.json({ url: getLinkedInAuthUrl(state) });
+    return;
+  }
+  if (platform === 'x') {
+    res.json({ url: getXAuthUrl(state, pkce!.codeChallenge) });
+    return;
+  }
+  if (platform === 'pinterest') {
+    res.json({ url: getPinterestAuthUrl(state) });
+    return;
+  }
+  if (platform === 'threads') {
+    res.json({ url: getThreadsAuthUrl(state) });
+    return;
+  }
+  res.json({ url: getSnapchatAuthUrl(state) });
 });
 
 // --- Complete Facebook multi-Page selection ---
@@ -613,6 +747,394 @@ app.get(['/api/auth/facebook/callback', '/api/auth/facebook/callback/'], async (
   }
 });
 
+// --- TikTok OAuth callback ---
+app.get(['/api/auth/tiktok/callback', '/api/auth/tiktok/callback/'], async (req, res) => {
+  const error =
+    typeof req.query['error_description'] === 'string'
+      ? req.query['error_description']
+      : typeof req.query['error'] === 'string'
+        ? req.query['error']
+        : undefined;
+  const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+  const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+  const nonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+  res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_OPTIONS);
+
+  const verifiedState = consumeOAuthState(state, nonce, 'tiktok');
+  if (error || !code || !verifiedState || !verifiedState.codeVerifier) {
+    const msg =
+      error === 'access_denied'
+        ? 'TikTok permissions were denied. Please allow access to connect your account.'
+        : error || 'Invalid or expired OAuth state.';
+    res.status(400).type('html').send(renderOAuthCallbackHtml(false, 'tiktok', msg));
+    return;
+  }
+
+  if (!adminDb) {
+    res
+      .status(500)
+      .type('html')
+      .send(renderOAuthCallbackHtml(false, 'tiktok', 'Server database is not configured.'));
+    return;
+  }
+
+  try {
+    const account = await exchangeTikTokCodeAndFetchAccount(code, verifiedState.codeVerifier);
+    const now = Timestamp.now();
+
+    await adminDb
+      .collection('socialConnections')
+      .doc(`${verifiedState.userId}_tiktok`)
+      .set({
+        userId: verifiedState.userId,
+        platform: 'tiktok',
+        accessToken: encryptToken(account.accessToken),
+        refreshToken: account.refreshToken ? encryptToken(account.refreshToken) : null,
+        expiresAt: account.expiresAt ? Timestamp.fromDate(account.expiresAt) : null,
+        platformAccountId: account.platformAccountId,
+        platformAccountName: account.platformAccountName,
+        scopesGranted: account.scopesGranted,
+        connectedAt: now,
+        updatedAt: now,
+      });
+
+    res.type('html').send(renderOAuthCallbackHtml(true, 'tiktok'));
+  } catch (err) {
+    const msg = axios.isAxiosError(err)
+      ? (err.response?.data as { error_description?: string; error?: { message?: string } })?.error_description ||
+        (err.response?.data as { error?: { message?: string } })?.error?.message ||
+        err.message
+      : err instanceof Error
+        ? err.message
+        : 'TikTok token exchange failed.';
+    res.status(500).type('html').send(renderOAuthCallbackHtml(false, 'tiktok', msg));
+  }
+});
+
+// --- LinkedIn OAuth callback ---
+app.get(['/api/auth/linkedin/callback', '/api/auth/linkedin/callback/'], async (req, res) => {
+  const error =
+    typeof req.query['error_description'] === 'string'
+      ? req.query['error_description']
+      : typeof req.query['error'] === 'string'
+        ? req.query['error']
+        : undefined;
+  const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+  const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+  const nonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+  res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_OPTIONS);
+
+  const verifiedState = consumeOAuthState(state, nonce, 'linkedin');
+  if (error || !code || !verifiedState) {
+    const msg =
+      error === 'user_cancelled_authorize' || error === 'access_denied'
+        ? 'LinkedIn permissions were denied. Please allow access to connect your profile.'
+        : error || 'Invalid or expired OAuth state.';
+    res.status(400).type('html').send(renderOAuthCallbackHtml(false, 'linkedin', msg));
+    return;
+  }
+
+  if (!adminDb) {
+    res
+      .status(500)
+      .type('html')
+      .send(renderOAuthCallbackHtml(false, 'linkedin', 'Server database is not configured.'));
+    return;
+  }
+
+  try {
+    const account = await exchangeLinkedInCodeAndFetchAccount(code);
+    const now = Timestamp.now();
+
+    await adminDb
+      .collection('socialConnections')
+      .doc(`${verifiedState.userId}_linkedin`)
+      .set({
+        userId: verifiedState.userId,
+        platform: 'linkedin',
+        accessToken: encryptToken(account.accessToken),
+        refreshToken: account.refreshToken ? encryptToken(account.refreshToken) : null,
+        expiresAt: account.expiresAt ? Timestamp.fromDate(account.expiresAt) : null,
+        platformAccountId: account.platformAccountId,
+        platformAccountName: account.platformAccountName,
+        scopesGranted: account.scopesGranted,
+        connectedAt: now,
+        updatedAt: now,
+      });
+
+    res.type('html').send(renderOAuthCallbackHtml(true, 'linkedin'));
+  } catch (err) {
+    const msg = axios.isAxiosError(err)
+      ? (err.response?.data as { error_description?: string; message?: string })?.error_description ||
+        (err.response?.data as { message?: string })?.message ||
+        err.message
+      : err instanceof Error
+        ? err.message
+        : 'LinkedIn token exchange failed.';
+    res.status(500).type('html').send(renderOAuthCallbackHtml(false, 'linkedin', msg));
+  }
+});
+
+// --- X (Twitter) OAuth callback ---
+app.get(['/api/auth/x/callback', '/api/auth/x/callback/'], async (req, res) => {
+  const error =
+    typeof req.query['error_description'] === 'string'
+      ? req.query['error_description']
+      : typeof req.query['error'] === 'string'
+        ? req.query['error']
+        : undefined;
+  const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+  const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+  const nonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+  res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_OPTIONS);
+
+  const verifiedState = consumeOAuthState(state, nonce, 'x');
+  if (error || !code || !verifiedState || !verifiedState.codeVerifier) {
+    const msg =
+      error === 'access_denied'
+        ? 'X permissions were denied. Please allow access to connect your account.'
+        : error || 'Invalid or expired OAuth state.';
+    res.status(400).type('html').send(renderOAuthCallbackHtml(false, 'x', msg));
+    return;
+  }
+
+  if (!adminDb) {
+    res
+      .status(500)
+      .type('html')
+      .send(renderOAuthCallbackHtml(false, 'x', 'Server database is not configured.'));
+    return;
+  }
+
+  try {
+    const account = await exchangeXCodeAndFetchAccount(code, verifiedState.codeVerifier);
+    const now = Timestamp.now();
+
+    await adminDb
+      .collection('socialConnections')
+      .doc(`${verifiedState.userId}_x`)
+      .set({
+        userId: verifiedState.userId,
+        platform: 'x',
+        accessToken: encryptToken(account.accessToken),
+        refreshToken: account.refreshToken ? encryptToken(account.refreshToken) : null,
+        expiresAt: account.expiresAt ? Timestamp.fromDate(account.expiresAt) : null,
+        platformAccountId: account.platformAccountId,
+        platformAccountName: account.platformAccountName,
+        scopesGranted: account.scopesGranted,
+        connectedAt: now,
+        updatedAt: now,
+      });
+
+    res.type('html').send(renderOAuthCallbackHtml(true, 'x'));
+  } catch (err) {
+    const msg = axios.isAxiosError(err)
+      ? (err.response?.data as { error_description?: string; detail?: string })?.error_description ||
+        (err.response?.data as { detail?: string })?.detail ||
+        err.message
+      : err instanceof Error
+        ? err.message
+        : 'X token exchange failed.';
+    res.status(500).type('html').send(renderOAuthCallbackHtml(false, 'x', msg));
+  }
+});
+
+// --- Pinterest OAuth callback ---
+app.get(['/api/auth/pinterest/callback', '/api/auth/pinterest/callback/'], async (req, res) => {
+  const error =
+    typeof req.query['error_description'] === 'string'
+      ? req.query['error_description']
+      : typeof req.query['error'] === 'string'
+        ? req.query['error']
+        : undefined;
+  const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+  const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+  const nonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+  res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_OPTIONS);
+
+  const verifiedState = consumeOAuthState(state, nonce, 'pinterest');
+  if (error || !code || !verifiedState) {
+    const msg =
+      error === 'access_denied'
+        ? 'Pinterest permissions were denied. Please allow access to connect your account.'
+        : error || 'Invalid or expired OAuth state.';
+    res.status(400).type('html').send(renderOAuthCallbackHtml(false, 'pinterest', msg));
+    return;
+  }
+
+  if (!adminDb) {
+    res
+      .status(500)
+      .type('html')
+      .send(renderOAuthCallbackHtml(false, 'pinterest', 'Server database is not configured.'));
+    return;
+  }
+
+  try {
+    const account = await exchangePinterestCodeAndFetchAccount(code);
+    const now = Timestamp.now();
+
+    await adminDb
+      .collection('socialConnections')
+      .doc(`${verifiedState.userId}_pinterest`)
+      .set({
+        userId: verifiedState.userId,
+        platform: 'pinterest',
+        accessToken: encryptToken(account.accessToken),
+        refreshToken: account.refreshToken ? encryptToken(account.refreshToken) : null,
+        expiresAt: account.expiresAt ? Timestamp.fromDate(account.expiresAt) : null,
+        platformAccountId: account.platformAccountId,
+        platformAccountName: account.platformAccountName,
+        scopesGranted: account.scopesGranted,
+        connectedAt: now,
+        updatedAt: now,
+      });
+
+    res.type('html').send(renderOAuthCallbackHtml(true, 'pinterest'));
+  } catch (err) {
+    const msg = axios.isAxiosError(err)
+      ? (err.response?.data as { message?: string })?.message || err.message
+      : err instanceof Error
+        ? err.message
+        : 'Pinterest token exchange failed.';
+    res.status(500).type('html').send(renderOAuthCallbackHtml(false, 'pinterest', msg));
+  }
+});
+
+// --- Threads OAuth callback ---
+app.get(['/api/auth/threads/callback', '/api/auth/threads/callback/'], async (req, res) => {
+  const error =
+    typeof req.query['error_description'] === 'string'
+      ? req.query['error_description']
+      : typeof req.query['error'] === 'string'
+        ? req.query['error']
+        : undefined;
+  const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+  const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+  const nonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+  res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_OPTIONS);
+
+  const verifiedState = consumeOAuthState(state, nonce, 'threads');
+  if (error || !code || !verifiedState) {
+    const msg =
+      error === 'access_denied'
+        ? 'Threads permissions were denied. Please allow access to connect your profile.'
+        : error || 'Invalid or expired OAuth state.';
+    res.status(400).type('html').send(renderOAuthCallbackHtml(false, 'threads', msg));
+    return;
+  }
+
+  if (!adminDb) {
+    res
+      .status(500)
+      .type('html')
+      .send(renderOAuthCallbackHtml(false, 'threads', 'Server database is not configured.'));
+    return;
+  }
+
+  try {
+    const account = await exchangeThreadsCodeAndFetchAccount(code);
+    const now = Timestamp.now();
+
+    await adminDb
+      .collection('socialConnections')
+      .doc(`${verifiedState.userId}_threads`)
+      .set({
+        userId: verifiedState.userId,
+        platform: 'threads',
+        accessToken: encryptToken(account.accessToken),
+        refreshToken: null,
+        expiresAt: account.expiresAt ? Timestamp.fromDate(account.expiresAt) : null,
+        platformAccountId: account.platformAccountId,
+        platformAccountName: account.platformAccountName,
+        scopesGranted: account.scopesGranted,
+        connectedAt: now,
+        updatedAt: now,
+      });
+
+    res.type('html').send(renderOAuthCallbackHtml(true, 'threads'));
+  } catch (err) {
+    const msg = axios.isAxiosError(err)
+      ? (err.response?.data as { error?: { message?: string }; error_message?: string })?.error?.message ||
+        (err.response?.data as { error_message?: string })?.error_message ||
+        err.message
+      : err instanceof Error
+        ? err.message
+        : 'Threads token exchange failed.';
+    res.status(500).type('html').send(renderOAuthCallbackHtml(false, 'threads', msg));
+  }
+});
+
+// --- Snapchat OAuth callback ---
+app.get(['/api/auth/snapchat/callback', '/api/auth/snapchat/callback/'], async (req, res) => {
+  const error =
+    typeof req.query['error_description'] === 'string'
+      ? req.query['error_description']
+      : typeof req.query['error'] === 'string'
+        ? req.query['error']
+        : undefined;
+  const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+  const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+  const nonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+  res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_OPTIONS);
+
+  const verifiedState = consumeOAuthState(state, nonce, 'snapchat');
+  if (error || !code || !verifiedState) {
+    const msg =
+      error === 'access_denied'
+        ? 'Snapchat permissions were denied. Please allow access to connect your account.'
+        : error || 'Invalid or expired OAuth state.';
+    res.status(400).type('html').send(renderOAuthCallbackHtml(false, 'snapchat', msg));
+    return;
+  }
+
+  if (!adminDb) {
+    res
+      .status(500)
+      .type('html')
+      .send(renderOAuthCallbackHtml(false, 'snapchat', 'Server database is not configured.'));
+    return;
+  }
+
+  try {
+    const account = await exchangeSnapchatCodeAndFetchAccount(code);
+    const now = Timestamp.now();
+
+    await adminDb
+      .collection('socialConnections')
+      .doc(`${verifiedState.userId}_snapchat`)
+      .set({
+        userId: verifiedState.userId,
+        platform: 'snapchat',
+        accessToken: encryptToken(account.accessToken),
+        refreshToken: account.refreshToken ? encryptToken(account.refreshToken) : null,
+        expiresAt: account.expiresAt ? Timestamp.fromDate(account.expiresAt) : null,
+        platformAccountId: account.platformAccountId,
+        platformAccountName: account.platformAccountName,
+        scopesGranted: account.scopesGranted,
+        connectedAt: now,
+        updatedAt: now,
+      });
+
+    res.type('html').send(renderOAuthCallbackHtml(true, 'snapchat'));
+  } catch (err) {
+    const msg = axios.isAxiosError(err)
+      ? (err.response?.data as { error_description?: string; debug_message?: string })?.error_description ||
+        (err.response?.data as { debug_message?: string })?.debug_message ||
+        err.message
+      : err instanceof Error
+        ? err.message
+        : 'Snapchat token exchange failed.';
+    res.status(500).type('html').send(renderOAuthCallbackHtml(false, 'snapchat', msg));
+  }
+});
+
 // --- Multipart video upload ---
 app.post('/api/videos/upload', requireAuth, (req: AuthedRequest, res) => {
   uploadMiddleware.single('video')(req, res, async (uploadErr: unknown) => {
@@ -805,10 +1327,19 @@ app.post(
       return;
     }
 
-    // Idempotent write at exact byte offset (supports safe chunk retries)
+    // Idempotent write at exact byte offset (supports safe chunk retries and partial writes)
     const fd = fs.openSync(session.partPath, 'r+');
     try {
-      fs.writeSync(fd, chunk, 0, chunk.length, offset);
+      let bytesWritten = 0;
+      while (bytesWritten < chunk.length) {
+        bytesWritten += fs.writeSync(
+          fd,
+          chunk,
+          bytesWritten,
+          chunk.length - bytesWritten,
+          offset + bytesWritten,
+        );
+      }
     } finally {
       fs.closeSync(fd);
     }
@@ -853,9 +1384,10 @@ app.post('/api/videos/upload/complete/:uploadId', requireAuth, async (req: Authe
     return;
   }
 
+  let renamed = false;
   try {
     fs.renameSync(session.partPath, finalPath);
-    resumableUploads.delete(uploadId);
+    renamed = true;
 
     const nowIso = new Date().toISOString();
     await adminDb.collection('videoAssets').doc(uploadId).set({
@@ -870,6 +1402,8 @@ app.post('/api/videos/upload/complete/:uploadId', requireAuth, async (req: Authe
       fileDeleted: false,
       uploadedAt: nowIso,
     });
+
+    resumableUploads.delete(uploadId);
 
     res.status(201).json({
       asset: {
@@ -886,6 +1420,13 @@ app.post('/api/videos/upload/complete/:uploadId', requireAuth, async (req: Authe
       },
     });
   } catch (err) {
+    if (renamed && fs.existsSync(finalPath) && !fs.existsSync(session.partPath)) {
+      try {
+        fs.renameSync(finalPath, session.partPath);
+      } catch {
+        // Leave file as-is if rollback rename fails
+      }
+    }
     const { status, message } = formatServerFirestoreError(err);
     res.status(status).json({ error: message });
   }
@@ -894,7 +1435,22 @@ app.post('/api/videos/upload/complete/:uploadId', requireAuth, async (req: Authe
 // --- Gemini AI Caption Generation ---
 const captionRequestSchema = z.object({
   description: z.string().trim().min(5, 'Describe your video in at least 5 characters.').max(1500),
-  platforms: z.array(z.enum(['youtube', 'instagram', 'facebook'])).min(1).max(3),
+  platforms: z
+    .array(
+      z.enum([
+        'youtube',
+        'instagram',
+        'facebook',
+        'tiktok',
+        'linkedin',
+        'x',
+        'pinterest',
+        'threads',
+        'snapchat',
+      ]),
+    )
+    .min(1)
+    .max(9),
   videoAssetId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).optional(),
 });
 
@@ -943,7 +1499,17 @@ const createJobsSchema = z.object({
   targets: z
     .array(
       z.object({
-        platform: z.enum(['youtube', 'instagram', 'facebook']),
+        platform: z.enum([
+          'youtube',
+          'instagram',
+          'facebook',
+          'tiktok',
+          'linkedin',
+          'x',
+          'pinterest',
+          'threads',
+          'snapchat',
+        ]),
         youtubeFormat: z.enum(['shorts', 'video']).optional(),
         title: z.string().max(120).optional(),
         caption: z.string().min(1, 'Caption is required for each selected platform.').max(2200),
@@ -951,7 +1517,7 @@ const createJobsSchema = z.object({
       }),
     )
     .min(1)
-    .max(3),
+    .max(9),
 });
 
 app.post('/api/jobs', requireAuth, async (req: AuthedRequest, res) => {

@@ -9,6 +9,7 @@ interface PendingStateEntry {
   nonceHash: string;
   userId: string;
   platform: Platform;
+  codeVerifier?: string;
   expiresAt: number;
 }
 
@@ -17,7 +18,8 @@ const globalStore = globalThis as typeof globalThis & {
   __streamlineMediaSecret?: string;
 };
 
-const pendingStates = (globalStore.__streamlineOAuthStates ??= new Map());
+const pendingStates: Map<string, PendingStateEntry> =
+  (globalStore.__streamlineOAuthStates ??= new Map<string, PendingStateEntry>());
 
 export const STATE_COOKIE_NAME = 'streamline_oauth_nonce';
 
@@ -51,7 +53,17 @@ function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-export function createOAuthState(userId: string, platform: Platform): { state: string; nonce: string } {
+export function createPkcePair(): { codeVerifier: string; codeChallenge: string } {
+  const codeVerifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto.createHash('sha256').update(codeVerifier, 'ascii').digest('base64url');
+  return { codeVerifier, codeChallenge };
+}
+
+export function createOAuthState(
+  userId: string,
+  platform: Platform,
+  codeVerifier?: string,
+): { state: string; nonce: string } {
   const now = Date.now();
   for (const [key, entry] of pendingStates.entries()) {
     if (entry.expiresAt <= now) pendingStates.delete(key);
@@ -68,6 +80,7 @@ export function createOAuthState(userId: string, platform: Platform): { state: s
     nonceHash: sha256Hex(nonce),
     userId,
     platform,
+    codeVerifier,
     expiresAt: now + STATE_TTL_MS,
   });
   return { state, nonce };
@@ -77,7 +90,7 @@ export function consumeOAuthState(
   incomingState: string | undefined,
   cookieNonce: string | undefined,
   expectedPlatform: Platform,
-): { userId: string; platform: Platform } | null {
+): { userId: string; platform: Platform; codeVerifier?: string } | null {
   if (!incomingState || !cookieNonce) return null;
   const entry = pendingStates.get(incomingState);
   if (!entry) return null;
@@ -91,7 +104,7 @@ export function consumeOAuthState(
   if (expectedBuf.length !== actualBuf.length) return null;
   if (!crypto.timingSafeEqual(expectedBuf, actualBuf)) return null;
 
-  return { userId: entry.userId, platform: entry.platform };
+  return { userId: entry.userId, platform: entry.platform, codeVerifier: entry.codeVerifier };
 }
 
 function getMediaSigningSecret(): string {

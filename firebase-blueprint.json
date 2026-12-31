@@ -36,7 +36,7 @@
     },
     "SocialConnection": {
       "title": "SocialConnection",
-      "description": "Server-only AES-256-GCM encrypted OAuth credentials and linked account metadata for YouTube, Instagram, and Facebook. Denied to all client SDK access.",
+      "description": "Server-only AES-256-GCM encrypted OAuth credentials and linked account metadata for YouTube, Instagram, Facebook, TikTok, LinkedIn, X, Pinterest, Threads, and Snapchat. Denied to all client SDK access.",
       "type": "object",
       "properties": {
         "userId": {
@@ -46,7 +46,7 @@
         },
         "platform": {
           "type": "string",
-          "enum": ["youtube", "instagram", "facebook"]
+          "enum": ["youtube", "instagram", "facebook", "tiktok", "linkedin", "x", "pinterest", "threads", "snapchat"]
         },
         "accessToken": {
           "type": "string",
@@ -151,7 +151,7 @@
         },
         "platform": {
           "type": "string",
-          "enum": ["youtube", "instagram", "facebook"]
+          "enum": ["youtube", "instagram", "facebook", "tiktok", "linkedin", "x", "pinterest", "threads", "snapchat"]
         },
         "youtubeFormat": {
           "type": "string",
@@ -223,7 +223,7 @@
         },
         "platform": {
           "type": "string",
-          "enum": ["youtube", "instagram", "facebook"]
+          "enum": ["youtube", "instagram", "facebook", "tiktok", "linkedin", "x", "pinterest", "threads", "snapchat"]
         },
         "captionText": {
           "type": "string",

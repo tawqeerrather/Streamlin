@@ -43,6 +43,42 @@ const PROVIDER_CONSOLE_URLS: Record<Platform, { label: string; url: string }> = 
     label: 'Meta for Developers',
     url: 'https://developers.facebook.com/apps/',
   },
+  tiktok: {
+    label: 'TikTok for Developers',
+    url: 'https://developers.tiktok.com/apps/',
+  },
+  linkedin: {
+    label: 'LinkedIn Developers',
+    url: 'https://www.linkedin.com/developers/apps',
+  },
+  x: {
+    label: 'X Developer Portal',
+    url: 'https://developer.x.com/en/portal/dashboard',
+  },
+  pinterest: {
+    label: 'Pinterest Developers',
+    url: 'https://developers.pinterest.com/apps/',
+  },
+  threads: {
+    label: 'Meta for Developers (Threads)',
+    url: 'https://developers.facebook.com/apps/',
+  },
+  snapchat: {
+    label: 'Snap Kit Developer Portal',
+    url: 'https://kit.snapchat.com/manage/',
+  },
+};
+
+const CONNECT_SHORT_LABELS: Record<Platform, string> = {
+  youtube: 'YouTube',
+  instagram: 'Instagram',
+  facebook: 'Facebook',
+  tiktok: 'TikTok',
+  linkedin: 'LinkedIn',
+  x: 'X',
+  pinterest: 'Pinterest',
+  threads: 'Threads',
+  snapchat: 'Snapchat',
 };
 
 export function ConnectionsView({
@@ -284,8 +320,8 @@ export function ConnectionsView({
       )}
 
       {loading && connections.length === 0 ? (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          {[0, 1, 2].map((i) => (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
             <div key={i} className="bg-white border border-[#E2E8F0] rounded-xl p-6 space-y-4 animate-pulse">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 bg-[#E2E8F0] rounded-lg" />
@@ -299,7 +335,7 @@ export function ConnectionsView({
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-start">
           {connections.map((conn) => {
             const guideOpen =
               expandedGuides[conn.platform] !== undefined
@@ -406,7 +442,7 @@ export function ConnectionsView({
                       )}
                       {connectingPlatform === conn.platform
                         ? 'Waiting for sign-in…'
-                        : `Connect ${conn.platform === 'youtube' ? 'YouTube' : conn.platform === 'instagram' ? 'Instagram' : 'Facebook'}`}
+                        : `Connect ${CONNECT_SHORT_LABELS[conn.platform]}`}
                     </button>
                   )}
                 </div>
@@ -532,6 +568,42 @@ export function ConnectionsView({
                     path: '/api/auth/facebook/callback',
                     secrets: 'META_APP_ID, META_APP_SECRET',
                     note: 'Choose a Facebook Page managed by your Meta account (auto-selects if you have one).',
+                  },
+                  {
+                    platform: 'tiktok' as Platform,
+                    path: '/api/auth/tiktok/callback',
+                    secrets: 'TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET',
+                    note: 'Enable Content Posting API and Login Kit in TikTok for Developers.',
+                  },
+                  {
+                    platform: 'linkedin' as Platform,
+                    path: '/api/auth/linkedin/callback',
+                    secrets: 'LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET',
+                    note: 'Enable Share on LinkedIn and OpenID Connect products on your app.',
+                  },
+                  {
+                    platform: 'x' as Platform,
+                    path: '/api/auth/x/callback',
+                    secrets: 'X_CLIENT_ID, X_CLIENT_SECRET',
+                    note: 'Enable OAuth 2.0 User authentication with read, write, and media.write scopes.',
+                  },
+                  {
+                    platform: 'pinterest' as Platform,
+                    path: '/api/auth/pinterest/callback',
+                    secrets: 'PINTEREST_APP_ID, PINTEREST_APP_SECRET',
+                    note: 'Create at least one board on your Pinterest account for Video Pins.',
+                  },
+                  {
+                    platform: 'threads' as Platform,
+                    path: '/api/auth/threads/callback',
+                    secrets: 'THREADS_APP_ID, THREADS_APP_SECRET',
+                    note: 'Enable the Threads API product in Meta for Developers.',
+                  },
+                  {
+                    platform: 'snapchat' as Platform,
+                    path: '/api/auth/snapchat/callback',
+                    secrets: 'SNAPCHAT_CLIENT_ID, SNAPCHAT_CLIENT_SECRET',
+                    note: 'Requires a Snapchat Business / Public Profile account in Snap Kit.',
                   },
                 ]
               ).map((row) => {

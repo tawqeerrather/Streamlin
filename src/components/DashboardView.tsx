@@ -10,6 +10,7 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  ALL_PLATFORMS,
   PLATFORM_LABELS,
   type ConnectionSummary,
   type JobStatus,
@@ -52,6 +53,7 @@ export function DashboardView({
   onRetryJob,
 }: DashboardViewProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | JobStatus>('all');
+  const [platformFilter, setPlatformFilter] = useState<'all' | Platform>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [retryingId, setRetryingId] = useState<string | null>(null);
 
@@ -73,6 +75,7 @@ export function DashboardView({
     const q = searchQuery.trim().toLowerCase();
     return jobs.filter((job) => {
       if (statusFilter !== 'all' && job.status !== statusFilter) return false;
+      if (platformFilter !== 'all' && job.platform !== platformFilter) return false;
       if (!q) return true;
       return (
         job.videoFileName.toLowerCase().includes(q) ||
@@ -81,7 +84,7 @@ export function DashboardView({
         PLATFORM_LABELS[job.platform].toLowerCase().includes(q)
       );
     });
-  }, [jobs, statusFilter, searchQuery]);
+  }, [jobs, statusFilter, platformFilter, searchQuery]);
 
   const handleRetry = async (event: React.MouseEvent, jobId: string) => {
     event.stopPropagation();
@@ -145,8 +148,8 @@ export function DashboardView({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {(['youtube', 'instagram', 'facebook'] as Platform[]).map((platform) => {
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {ALL_PLATFORMS.map((platform) => {
             const conn = connections.find((c) => c.platform === platform);
             const isConnected = Boolean(conn?.connected);
             return (
@@ -240,8 +243,21 @@ export function DashboardView({
           })}
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 md:w-64">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+          <select
+            value={platformFilter}
+            onChange={(e) => setPlatformFilter(e.target.value as 'all' | Platform)}
+            aria-label="Filter jobs by platform"
+            className="px-3 py-2 text-sm bg-white border border-[#E2E8F0] rounded-lg text-[#0F172A] focus:border-[#2563EB] focus:outline-none shrink-0"
+          >
+            <option value="all">All platforms</option>
+            {ALL_PLATFORMS.map((platform) => (
+              <option key={platform} value={platform}>
+                {PLATFORM_LABELS[platform]}
+              </option>
+            ))}
+          </select>
+          <div className="relative flex-1 min-w-[180px] md:w-64">
             <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"

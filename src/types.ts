@@ -23,6 +23,8 @@ export const ALL_PLATFORMS: Platform[] = [
 
 export type YouTubeFormat = 'shorts' | 'video';
 
+export type FacebookFormat = 'reels' | 'video';
+
 export type JobStatus = 'queued' | 'uploading' | 'published' | 'failed';
 
 export interface StatusHistoryEvent {
@@ -76,6 +78,7 @@ export interface PublishJobRecord {
   videoDurationSeconds: number;
   platform: Platform;
   youtubeFormat?: YouTubeFormat;
+  facebookFormat?: FacebookFormat;
   title?: string;
   caption: string;
   hashtags: string[];
@@ -102,6 +105,7 @@ export interface GeneratedCaptionDraft {
 export interface PlatformDraftState {
   enabled: boolean;
   youtubeFormat: YouTubeFormat;
+  facebookFormat: FacebookFormat;
   title: string;
   caption: string;
   hashtags: string;

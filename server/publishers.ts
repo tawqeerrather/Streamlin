@@ -10,7 +10,7 @@ import { refreshPinterestToken } from './oauth/pinterest.ts';
 import { refreshTikTokToken } from './oauth/tiktok.ts';
 import { refreshXToken } from './oauth/x.ts';
 import { createSignedMediaUrl, getRedirectUri } from './oauthHelpers.ts';
-import type { Platform, YouTubeFormat } from '../src/types.ts';
+import type { FacebookFormat, Platform, YouTubeFormat } from '../src/types.ts';
 
 const GRAPH_VERSION = 'v23.0';
 const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_VERSION}`;
@@ -39,6 +39,7 @@ export interface PublishInput {
   sizeBytes: number;
   platform: Platform;
   youtubeFormat?: YouTubeFormat;
+  facebookFormat?: FacebookFormat;
   title?: string;
   caption: string;
   hashtags: string[];
@@ -432,6 +433,93 @@ async function publishToFacebookPage(
   }
 }
 
+async function publishToFacebookReels(
+  input: PublishInput,
+  connection: StoredConnection,
+): Promise<PublishResult> {
+  const safePath = assertSafeStoragePath(input.storagePath);
+  const pageId = connection.platformAccountId;
+  const pageToken = connection.accessToken;
+  const endpoint = `${GRAPH_BASE}/${encodeURIComponent(pageId)}/video_reels`;
+  const description = buildCaptionWithHashtags(input.caption, input.hashtags, 2200);
+
+  // Phase 1: Initialize Reels upload session
+  let videoId: string;
+  let uploadUrl: string;
+  try {
+    const startRes = await axios.post<{ video_id?: string; upload_url?: string }>(
+      endpoint,
+      {
+        upload_phase: 'start',
+        access_token: pageToken,
+      },
+      { timeout: 30_000 },
+    );
+    if (!startRes.data.video_id) {
+      throw new Error('Facebook Reels did not return a video_id.');
+    }
+    videoId = startRes.data.video_id;
+    uploadUrl =
+      startRes.data.upload_url ||
+      `https://rupload.facebook.com/video-upload/${GRAPH_VERSION}/${encodeURIComponent(videoId)}`;
+
+    const parsedUpload = new URL(uploadUrl);
+    if (
+      parsedUpload.protocol !== 'https:' ||
+      !(
+        parsedUpload.hostname === 'rupload.facebook.com' ||
+        parsedUpload.hostname.endsWith('.facebook.com')
+      )
+    ) {
+      throw new Error('Facebook Reels returned an unexpected upload URL.');
+    }
+  } catch (err) {
+    throw new Error(`Facebook Reels upload start failed: ${extractAxiosError(err, 'Unknown error')}`);
+  }
+
+  // Phase 2: Stream video binary to Meta rupload endpoint
+  try {
+    await axios.post(uploadUrl, fs.createReadStream(safePath), {
+      headers: {
+        Authorization: `OAuth ${pageToken}`,
+        offset: '0',
+        file_size: String(input.sizeBytes),
+        'Content-Type': 'application/octet-stream',
+      },
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
+      timeout: 180_000,
+    });
+  } catch (err) {
+    throw new Error(`Facebook Reels video transfer failed: ${extractAxiosError(err, 'Unknown error')}`);
+  }
+
+  // Phase 3: Finish and publish Reel
+  try {
+    const finishRes = await axios.post<{ success?: boolean; post_id?: string; message?: string }>(
+      endpoint,
+      {
+        upload_phase: 'finish',
+        video_id: videoId,
+        video_state: 'PUBLISHED',
+        description,
+        access_token: pageToken,
+      },
+      { timeout: 60_000 },
+    );
+    if (finishRes.data.success === false) {
+      throw new Error(finishRes.data.message || 'Facebook Reels rejected the publish request.');
+    }
+    const postId = finishRes.data.post_id || videoId;
+    return {
+      platformPostId: postId,
+      platformPostUrl: `https://www.facebook.com/reel/${encodeURIComponent(videoId)}/`,
+    };
+  } catch (err) {
+    throw new Error(`Facebook Reels publish finish failed: ${extractAxiosError(err, 'Unknown error')}`);
+  }
+}
+
 async function publishToTikTok(
   input: PublishInput,
   connection: StoredConnection,
@@ -744,11 +832,50 @@ async function publishToX(
       fs.closeSync(fd);
     }
 
-    await axios.post(
+    const finalizeRes = await axios.post<{
+      data?: {
+        processing_info?: {
+          state?: string;
+          check_after_secs?: number;
+          error?: { message?: string };
+        };
+      };
+    }>(
       `https://api.x.com/2/media/upload/${encodeURIComponent(mediaId)}/finalize`,
       {},
       { headers: authHeaders, timeout: 30_000 },
     );
+
+    let processingInfo = finalizeRes.data?.data?.processing_info;
+    let polls = 0;
+    while (
+      processingInfo?.state === 'pending' ||
+      processingInfo?.state === 'in_progress'
+    ) {
+      if (polls >= 24) {
+        throw new Error('X video processing timed out before publishing.');
+      }
+      const waitMs = Math.min(Math.max((processingInfo.check_after_secs ?? 5) * 1000, 1000), 15_000);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      const statusRes = await axios.get<{
+        data?: {
+          processing_info?: {
+            state?: string;
+            check_after_secs?: number;
+            error?: { message?: string };
+          };
+        };
+      }>('https://api.x.com/2/media/upload', {
+        headers: authHeaders,
+        params: { command: 'STATUS', media_id: mediaId },
+        timeout: 15_000,
+      });
+      processingInfo = statusRes.data?.data?.processing_info;
+      polls += 1;
+    }
+    if (processingInfo?.state === 'failed') {
+      throw new Error(processingInfo.error?.message || 'X video transcoding failed.');
+    }
   } catch (err) {
     throw new Error(`X media upload failed: ${extractAxiosError(err, 'Unknown error')}`);
   }
@@ -824,19 +951,31 @@ async function publishToPinterest(
   }
 
   try {
-    const registerRes = await axios.post<{ media_id?: string; upload_url?: string }>(
+    const registerRes = await axios.post<{
+      media_id?: string;
+      upload_url?: string;
+      upload_parameters?: Record<string, string>;
+    }>(
       'https://api.pinterest.com/v5/media',
       { media_type: 'video' },
       { headers, timeout: 20_000 },
     );
     const mediaId = registerRes.data.media_id;
     const uploadUrl = registerRes.data.upload_url;
+    const uploadParams = registerRes.data.upload_parameters;
     if (!mediaId || !uploadUrl) {
       throw new Error('Pinterest did not return a video media upload URL.');
     }
 
     const safePath = assertSafeStoragePath(input.storagePath);
     const form = new FormData();
+    if (uploadParams && typeof uploadParams === 'object') {
+      for (const [key, value] of Object.entries(uploadParams)) {
+        if (value !== undefined && value !== null) {
+          form.append(key, String(value));
+        }
+      }
+    }
     form.append('file', fs.createReadStream(safePath), {
       filename: input.fileName,
       contentType: input.mimeType,
@@ -847,6 +986,25 @@ async function publishToPinterest(
       maxContentLength: Infinity,
       timeout: 120_000,
     });
+
+    let mediaReady = false;
+    for (let i = 0; i < 24; i++) {
+      const statusRes = await axios.get<{ status?: string }>(
+        `https://api.pinterest.com/v5/media/${encodeURIComponent(mediaId)}`,
+        { headers, timeout: 15_000 },
+      );
+      if (statusRes.data.status === 'succeeded') {
+        mediaReady = true;
+        break;
+      }
+      if (statusRes.data.status === 'failed') {
+        throw new Error('Pinterest video processing failed.');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
+    if (!mediaReady) {
+      throw new Error('Pinterest video processing timed out before publishing.');
+    }
 
     const title = (input.title?.trim() || input.fileName.replace(/\.[^.]+$/, '')).slice(0, 100);
     const description = buildCaptionWithHashtags(input.caption, input.hashtags, 500);
@@ -1017,6 +1175,9 @@ export async function publishJobToPlatform(input: PublishInput): Promise<Publish
     return publishToInstagramReels(input, connection);
   }
   if (input.platform === 'facebook') {
+    if (input.facebookFormat === 'reels') {
+      return publishToFacebookReels(input, connection);
+    }
     return publishToFacebookPage(input, connection);
   }
   if (input.platform === 'tiktok') {

@@ -1,6 +1,7 @@
 import { auth } from './firebase';
 import type {
   ConnectionSummary,
+  FacebookFormat,
   GeneratedCaptionDraft,
   Platform,
   PublishJobRecord,
@@ -308,6 +309,7 @@ export async function apiCreatePublishJobs(input: {
   targets: Array<{
     platform: Platform;
     youtubeFormat?: YouTubeFormat;
+    facebookFormat?: FacebookFormat;
     title?: string;
     caption: string;
     hashtags: string[];

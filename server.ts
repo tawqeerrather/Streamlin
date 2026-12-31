@@ -14,6 +14,11 @@ import {
   adminDb,
   formatServerFirestoreError,
 } from './server/firebaseAdmin.ts';
+import {
+  firewallMiddleware,
+  payloadFirewallMiddleware,
+  securityHeadersMiddleware,
+} from './server/firewall.ts';
 import { generatePlatformCaptions } from './server/gemini.ts';
 import {
   FACEBOOK_SCOPES,
@@ -136,8 +141,12 @@ interface AuthedRequest extends Request {
 }
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use(securityHeadersMiddleware);
+app.use(firewallMiddleware);
 app.use(express.json({ limit: '2mb' }));
+app.use(payloadFirewallMiddleware);
 app.use(cookieParser());
 
 const STATE_COOKIE_OPTIONS = {
@@ -1511,6 +1520,7 @@ const createJobsSchema = z.object({
           'snapchat',
         ]),
         youtubeFormat: z.enum(['shorts', 'video']).optional(),
+        facebookFormat: z.enum(['reels', 'video']).optional(),
         title: z.string().max(120).optional(),
         caption: z.string().min(1, 'Caption is required for each selected platform.').max(2200),
         hashtags: z.array(z.string().max(60)).max(15).default([]),
@@ -1578,6 +1588,7 @@ app.post('/api/jobs', requireAuth, async (req: AuthedRequest, res) => {
         videoDurationSeconds: asset.durationSeconds,
         platform: target.platform,
         youtubeFormat: target.platform === 'youtube' ? target.youtubeFormat || 'shorts' : undefined,
+        facebookFormat: target.platform === 'facebook' ? target.facebookFormat || 'reels' : undefined,
         title: target.title?.trim() || asset.fileName.replace(/\.[^.]+$/, '').slice(0, 90),
         caption: target.caption.trim(),
         hashtags: target.hashtags

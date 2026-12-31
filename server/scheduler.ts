@@ -131,6 +131,7 @@ async function processJob(jobId: string): Promise<void> {
       sizeBytes: asset.sizeBytes,
       platform: job.platform,
       youtubeFormat: job.youtubeFormat,
+      facebookFormat: job.facebookFormat,
       title: job.title,
       caption: job.caption,
       hashtags: job.hashtags,

@@ -567,7 +567,7 @@ export function ConnectionsView({
                     platform: 'facebook' as Platform,
                     path: '/api/auth/facebook/callback',
                     secrets: 'META_APP_ID, META_APP_SECRET',
-                    note: 'Choose a Facebook Page managed by your Meta account (auto-selects if you have one).',
+                    note: 'Choose a Facebook Page managed by your Meta account (auto-selects if you have one). Covers both Page videos and Facebook Reels.',
                   },
                   {
                     platform: 'tiktok' as Platform,

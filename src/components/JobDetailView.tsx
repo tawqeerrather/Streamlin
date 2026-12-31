@@ -137,7 +137,9 @@ export function JobDetailView({
               <span className="font-medium text-[#0F172A]">
                 {job.platform === 'youtube' && job.youtubeFormat === 'shorts'
                   ? 'YouTube Shorts'
-                  : PLATFORM_LABELS[job.platform]}
+                  : job.platform === 'facebook' && job.facebookFormat === 'reels'
+                    ? 'Facebook Reels'
+                    : PLATFORM_LABELS[job.platform]}
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
@@ -186,7 +188,12 @@ export function JobDetailView({
                 rel="noreferrer"
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#15803D] bg-white border border-[#86EFAC] hover:bg-[#DCFCE7] rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
-                View on {PLATFORM_LABELS[job.platform]}
+                View on{' '}
+                {job.platform === 'youtube' && job.youtubeFormat === 'shorts'
+                  ? 'YouTube Shorts'
+                  : job.platform === 'facebook' && job.facebookFormat === 'reels'
+                    ? 'Facebook Reels'
+                    : PLATFORM_LABELS[job.platform]}
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             )}

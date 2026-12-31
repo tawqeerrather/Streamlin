@@ -157,6 +157,10 @@
           "type": "string",
           "enum": ["shorts", "video"]
         },
+        "facebookFormat": {
+          "type": "string",
+          "enum": ["reels", "video"]
+        },
         "title": {
           "type": "string",
           "maxLength": 120

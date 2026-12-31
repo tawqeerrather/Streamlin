@@ -41,6 +41,7 @@ function initialDrafts(): Record<Platform, PlatformDraftState> {
     youtube: {
       enabled: true,
       youtubeFormat: 'shorts',
+      facebookFormat: 'reels',
       title: '',
       caption: '',
       hashtags: '',
@@ -49,6 +50,7 @@ function initialDrafts(): Record<Platform, PlatformDraftState> {
     instagram: {
       enabled: true,
       youtubeFormat: 'shorts',
+      facebookFormat: 'reels',
       title: '',
       caption: '',
       hashtags: '',
@@ -57,6 +59,7 @@ function initialDrafts(): Record<Platform, PlatformDraftState> {
     facebook: {
       enabled: false,
       youtubeFormat: 'video',
+      facebookFormat: 'reels',
       title: '',
       caption: '',
       hashtags: '',
@@ -65,6 +68,7 @@ function initialDrafts(): Record<Platform, PlatformDraftState> {
     tiktok: {
       enabled: false,
       youtubeFormat: 'shorts',
+      facebookFormat: 'reels',
       title: '',
       caption: '',
       hashtags: '',
@@ -73,6 +77,7 @@ function initialDrafts(): Record<Platform, PlatformDraftState> {
     linkedin: {
       enabled: false,
       youtubeFormat: 'video',
+      facebookFormat: 'reels',
       title: '',
       caption: '',
       hashtags: '',
@@ -81,6 +86,7 @@ function initialDrafts(): Record<Platform, PlatformDraftState> {
     x: {
       enabled: false,
       youtubeFormat: 'video',
+      facebookFormat: 'reels',
       title: '',
       caption: '',
       hashtags: '',
@@ -89,6 +95,7 @@ function initialDrafts(): Record<Platform, PlatformDraftState> {
     pinterest: {
       enabled: false,
       youtubeFormat: 'shorts',
+      facebookFormat: 'reels',
       title: '',
       caption: '',
       hashtags: '',
@@ -97,6 +104,7 @@ function initialDrafts(): Record<Platform, PlatformDraftState> {
     threads: {
       enabled: false,
       youtubeFormat: 'video',
+      facebookFormat: 'reels',
       title: '',
       caption: '',
       hashtags: '',
@@ -105,6 +113,7 @@ function initialDrafts(): Record<Platform, PlatformDraftState> {
     snapchat: {
       enabled: false,
       youtubeFormat: 'shorts',
+      facebookFormat: 'reels',
       title: '',
       caption: '',
       hashtags: '',
@@ -339,6 +348,7 @@ export function UploadStudioView({
         targets: selectedPlatforms.map((platform) => ({
           platform,
           youtubeFormat: platform === 'youtube' ? drafts.youtube.youtubeFormat : undefined,
+          facebookFormat: platform === 'facebook' ? drafts.facebook.facebookFormat : undefined,
           title: drafts[platform].title.trim() || undefined,
           caption: drafts[platform].caption.trim(),
           hashtags: parseHashtagInput(drafts[platform].hashtags),
@@ -558,6 +568,32 @@ export function UploadStudioView({
                         ))}
                       </div>
                     )}
+
+                    {platform === 'facebook' && draft.enabled && (
+                      <div className="pl-7 space-y-1.5">
+                        <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-lg w-fit">
+                          {(['reels', 'video'] as const).map((fmt) => (
+                            <button
+                              key={fmt}
+                              type="button"
+                              onClick={() => updateDraft('facebook', { facebookFormat: fmt })}
+                              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                                draft.facebookFormat === fmt
+                                  ? 'bg-white text-[#0F172A] border border-[#E2E8F0]'
+                                  : 'text-[#475569] hover:text-[#0F172A]'
+                              }`}
+                            >
+                              {fmt === 'reels' ? 'Reels (9:16)' : 'Page video'}
+                            </button>
+                          ))}
+                        </div>
+                        {draft.facebookFormat === 'reels' && uploadedAsset && uploadedAsset.durationSeconds > 90 && (
+                          <p className="text-xs text-[#B45309]">
+                            Meta recommends 3–90s vertical (9:16) clips for Facebook Reels.
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -684,7 +720,9 @@ export function UploadStudioView({
                         <h3 className="text-sm font-semibold text-[#0F172A]">
                           {platform === 'youtube' && draft.youtubeFormat === 'shorts'
                             ? 'YouTube Shorts'
-                            : PLATFORM_LABELS[platform]}
+                            : platform === 'facebook' && draft.facebookFormat === 'reels'
+                              ? 'Facebook Reels'
+                              : PLATFORM_LABELS[platform]}
                         </h3>
                         {draft.aiGenerated && (
                           <span className="text-xs text-[#64748B]">· AI draft</span>
@@ -700,7 +738,7 @@ export function UploadStudioView({
                     </div>
 
                     {(platform === 'youtube' ||
-                      platform === 'facebook' ||
+                      (platform === 'facebook' && draft.facebookFormat === 'video') ||
                       platform === 'linkedin' ||
                       platform === 'pinterest') && (
                       <div className="space-y-1">

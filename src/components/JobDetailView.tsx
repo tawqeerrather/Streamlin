@@ -7,9 +7,16 @@ import {
   ExternalLink,
   Loader2,
   RotateCcw,
+  Send,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { getDestinationLabel, type PublishJobRecord } from '../types';
+import {
+  getDestinationLabel,
+  hasWorkspacePermission,
+  type PublishJobRecord,
+  type WorkspaceRole,
+} from '../types';
 import { formatBytes, formatDuration, formatTimestamp, isSafeHttpUrl } from '../lib/format';
 import { PlatformIcon } from './PlatformIcons';
 import { StatusLabel } from './StatusLabel';
@@ -18,21 +25,32 @@ interface JobDetailViewProps {
   job: PublishJobRecord | null;
   loading: boolean;
   error: string | null;
+  workspaceRole?: WorkspaceRole;
   onBack: () => void;
   onRetry: (jobId: string) => Promise<void>;
   onDelete: (jobId: string) => Promise<void>;
+  onApprove?: (jobId: string, note?: string) => Promise<void>;
+  onRequestChanges?: (jobId: string, note: string) => Promise<void>;
+  onSubmitForApproval?: (jobId: string) => Promise<void>;
 }
 
 export function JobDetailView({
   job,
   loading,
   error,
+  workspaceRole = 'owner',
   onBack,
   onRetry,
   onDelete,
+  onApprove,
+  onRequestChanges,
+  onSubmitForApproval,
 }: JobDetailViewProps) {
   const [retrying, setRetrying] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [reviewNote, setReviewNote] = useState('');
+  const [reviewError, setReviewError] = useState<string | null>(null);
 
   if (loading && !job) {
     return (
@@ -85,6 +103,55 @@ export function JobDetailView({
   };
 
   const safePostUrl = isSafeHttpUrl(job.platformPostUrl) ? job.platformPostUrl! : null;
+  const canRetry = hasWorkspacePermission(workspaceRole, 'retry_jobs');
+  const canDelete = hasWorkspacePermission(workspaceRole, 'delete_jobs');
+  const canApprove = hasWorkspacePermission(workspaceRole, 'approve_jobs');
+  const canCreate = hasWorkspacePermission(workspaceRole, 'create_jobs');
+
+  const handleApprove = async () => {
+    if (!onApprove) return;
+    setReviewError(null);
+    setReviewing(true);
+    try {
+      await onApprove(job.id, reviewNote.trim() || undefined);
+      setReviewNote('');
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Unable to approve this post.');
+    } finally {
+      setReviewing(false);
+    }
+  };
+
+  const handleRequestChanges = async () => {
+    if (!onRequestChanges) return;
+    if (!reviewNote.trim()) {
+      setReviewError('Enter a short note explaining what should be changed.');
+      return;
+    }
+    setReviewError(null);
+    setReviewing(true);
+    try {
+      await onRequestChanges(job.id, reviewNote.trim());
+      setReviewNote('');
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Unable to request changes.');
+    } finally {
+      setReviewing(false);
+    }
+  };
+
+  const handleResubmit = async () => {
+    if (!onSubmitForApproval) return;
+    setReviewError(null);
+    setReviewing(true);
+    try {
+      await onSubmitForApproval(job.id);
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Unable to resubmit post.');
+    } finally {
+      setReviewing(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -99,7 +166,7 @@ export function JobDetailView({
         </button>
 
         <div className="flex items-center gap-2">
-          {job.status === 'failed' && (
+          {job.status === 'failed' && canRetry && (
             <button
               type="button"
               disabled={retrying}
@@ -114,7 +181,7 @@ export function JobDetailView({
               Retry now
             </button>
           )}
-          {job.status !== 'uploading' && (
+          {job.status !== 'uploading' && canDelete && (
             <button
               type="button"
               disabled={deleting}
@@ -122,7 +189,7 @@ export function JobDetailView({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-[#475569] hover:text-[#991B1B] bg-white border border-[#E2E8F0] hover:border-[#FECACA] hover:bg-[#FEF2F2] rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
             >
               {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-              {job.status === 'queued' ? 'Cancel job' : 'Delete record'}
+              {job.status === 'queued' || job.status === 'pending_approval' ? 'Cancel job' : 'Delete record'}
             </button>
           )}
         </div>
@@ -156,6 +223,85 @@ export function JobDetailView({
             <StatusLabel status={job.status} />
           </div>
         </div>
+
+        {job.status === 'pending_approval' && (
+          <div className="p-4 bg-[#F5F3FF] border border-[#DDD6FE] rounded-lg space-y-3 text-sm">
+            <div className="flex items-start gap-2.5 text-[#5B21B6]">
+              <ShieldCheck className="w-4 h-4 mt-0.5 shrink-0" />
+              <div className="space-y-0.5">
+                <p className="font-medium">Awaiting team approval</p>
+                <p className="text-xs text-[#6D28D9]">
+                  {job.createdByName
+                    ? `Submitted by ${job.createdByName}. `
+                    : ''}
+                  This post is paused until a reviewer, admin, or owner approves it.
+                </p>
+              </div>
+            </div>
+            {canApprove && onApprove && onRequestChanges && (
+              <div className="space-y-2 pt-2 border-t border-[#DDD6FE]">
+                <textarea
+                  rows={2}
+                  value={reviewNote}
+                  onChange={(e) => setReviewNote(e.target.value)}
+                  placeholder="Optional approval note, or required feedback when requesting changes…"
+                  className="w-full px-3 py-2 text-xs text-[#0F172A] bg-white border border-[#DDD6FE] rounded-lg focus:outline-none focus:border-[#7C3AED]"
+                />
+                {reviewError && <p className="text-xs text-[#B91C1C]">{reviewError}</p>}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={reviewing}
+                    onClick={handleApprove}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#16A34A] hover:bg-[#15803D] rounded-lg disabled:opacity-50"
+                  >
+                    {reviewing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                    Approve & queue
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reviewing}
+                    onClick={handleRequestChanges}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#9A3412] bg-white border border-[#FDBA74] hover:bg-[#FFF7ED] rounded-lg disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Request changes
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {job.status === 'changes_requested' && (
+          <div className="p-4 bg-[#FFF7ED] border border-[#FED7AA] rounded-lg space-y-2.5 text-sm">
+            <div className="flex items-start gap-2.5 text-[#9A3412]">
+              <RotateCcw className="w-4 h-4 mt-0.5 shrink-0" />
+              <div className="space-y-0.5">
+                <p className="font-medium">Changes requested</p>
+                {job.reviewNote && <p className="text-xs text-[#9A3412]">{job.reviewNote}</p>}
+                {job.reviewedByName && (
+                  <p className="text-[11px] text-[#C2410C]">
+                    Reviewed by {job.reviewedByName}
+                    {job.reviewedAt ? ` · ${formatTimestamp(job.reviewedAt)}` : ''}
+                  </p>
+                )}
+              </div>
+            </div>
+            {canCreate && onSubmitForApproval && (
+              <button
+                type="button"
+                disabled={reviewing}
+                onClick={handleResubmit}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg disabled:opacity-50"
+              >
+                {reviewing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                Resubmit for approval
+              </button>
+            )}
+            {reviewError && <p className="text-xs text-[#B91C1C]">{reviewError}</p>}
+          </div>
+        )}
 
         {job.status === 'failed' && job.errorMessage && (
           <div
@@ -212,7 +358,11 @@ export function JobDetailView({
                     ? AlertCircle
                     : entry.status === 'uploading'
                       ? Loader2
-                      : Clock;
+                      : entry.status === 'pending_approval'
+                        ? ShieldCheck
+                        : entry.status === 'changes_requested'
+                          ? RotateCcw
+                          : Clock;
               const colorClass =
                 entry.status === 'published'
                   ? 'text-[#15803D]'
@@ -220,7 +370,11 @@ export function JobDetailView({
                     ? 'text-[#B91C1C]'
                     : entry.status === 'uploading'
                       ? 'text-[#1D4ED8]'
-                      : 'text-[#B45309]';
+                      : entry.status === 'pending_approval'
+                        ? 'text-[#6D28D9]'
+                        : entry.status === 'changes_requested'
+                          ? 'text-[#C2410C]'
+                          : 'text-[#B45309]';
 
               return (
                 <li key={`${entry.timestamp}-${idx}`} className="flex items-start gap-3">

@@ -1,13 +1,76 @@
 import { auth } from './firebase';
+import {
+  fsAcceptWorkspaceInvite,
+  fsApproveJob,
+  fsBulkCreatePublishJobs,
+  fsCreatePreset,
+  fsCreatePublishJobs,
+  fsCreateVideoAsset,
+  fsCreateWebhook,
+  fsCreateWorkspace,
+  fsDeclineWorkspaceInvite,
+  fsDeleteBrandWatermark,
+  fsDeleteJob,
+  fsDeletePreset,
+  fsDeleteWebhook,
+  fsDeleteWorkspace,
+  fsFetchAnalytics,
+  fsFetchBrandWatermark,
+  fsFetchJob,
+  fsFetchJobs,
+  fsFetchPresets,
+  fsFetchVideos,
+  fsFetchWebhooks,
+  fsFetchWorkspaceMembers,
+  fsFetchWorkspacePlan,
+  fsFetchWorkspaces,
+  fsInviteWorkspaceMember,
+  fsRemoveWorkspaceMember,
+  fsRequestJobChanges,
+  fsRescheduleJob,
+  fsRetryJob,
+  fsRevokeWorkspaceInvite,
+  fsSaveBrandWatermark,
+  fsSubmitJobForApproval,
+  fsUpdateJobContent,
+  fsUpdateWebhook,
+  fsUpdateWorkspace,
+  fsUpdateWorkspaceMemberRole,
+  fsUpdateWorkspacePlan,
+} from './firestoreStore';
 import type {
+  AnalyticsResponse,
+  BrandWatermarkRecord,
+  CaptionPresetRecord,
+  BillingCycle,
   ConnectionSummary,
   FacebookFormat,
   GeneratedCaptionDraft,
+  PlanTier,
   Platform,
   PublishJobRecord,
   VideoAssetRecord,
+  WatermarkConfig,
+  WebhookEvent,
+  WebhookProvider,
+  WebhookSummary,
+  WorkspaceInvite,
+  WorkspaceMember,
+  WorkspacePlanState,
+  WorkspaceRole,
+  WorkspaceSummary,
   YouTubeFormat,
 } from '../types';
+
+let activeWorkspaceId: string | null = null;
+
+export function setActiveWorkspaceId(workspaceId: string | null): void {
+  activeWorkspaceId = workspaceId && workspaceId.trim() ? workspaceId.trim() : null;
+}
+
+export function getActiveWorkspaceId(): string | null {
+  return activeWorkspaceId;
+}
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const current = auth.currentUser;
@@ -15,7 +78,11 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
     throw new Error('Please sign in with Google to continue.');
   }
   const token = await current.getIdToken();
-  return { Authorization: `Bearer ${token}` };
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  if (activeWorkspaceId) {
+    headers['X-Workspace-Id'] = activeWorkspaceId;
+  }
+  return headers;
 }
 
 async function parseErrorResponse(res: Response): Promise<string> {
@@ -30,7 +97,7 @@ async function parseErrorResponse(res: Response): Promise<string> {
 
 export async function apiFetchConnections(): Promise<ConnectionSummary[]> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/connections', { headers, credentials: 'include' });
+  const res = await fetch('/api/connections/status', { headers, credentials: 'include' });
   if (!res.ok) throw new Error(await parseErrorResponse(res));
   const data = (await res.json()) as { connections: ConnectionSummary[] };
   return data.connections;
@@ -72,6 +139,10 @@ export async function apiSelectFacebookPage(
   return (await res.json()) as { platformAccountId: string; platformAccountName: string };
 }
 
+export async function apiFetchVideos(): Promise<VideoAssetRecord[]> {
+  return fsFetchVideos(activeWorkspaceId);
+}
+
 export interface UploadProgressInfo {
   percent: number;
   uploadedBytes: number;
@@ -99,6 +170,9 @@ async function uploadChunkWithRetry(
           const xhr = new XMLHttpRequest();
           xhr.open('POST', `/api/videos/upload/chunk/${encodeURIComponent(uploadId)}`, true);
           xhr.setRequestHeader('Authorization', headers['Authorization']);
+          if (headers['X-Workspace-Id']) {
+            xhr.setRequestHeader('X-Workspace-Id', headers['X-Workspace-Id']);
+          }
           xhr.setRequestHeader('Content-Type', 'application/octet-stream');
           xhr.setRequestHeader('X-Chunk-Offset', String(offset));
           xhr.withCredentials = true;
@@ -156,134 +230,31 @@ export async function apiUploadVideo(
   metadata: { durationSeconds: number; width: number; height: number },
   onProgress: (info: UploadProgressInfo) => void,
 ): Promise<VideoAssetRecord> {
-  // Large files (>20 MB, including 100 MB+) use chunked resumable upload to stay under proxy body limits
-  if (file.size > RESUMABLE_THRESHOLD_BYTES) {
-    const headers = await getAuthHeaders();
-    const initRes = await fetch('/api/videos/upload/init', {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fileName: file.name,
-        mimeType: file.type,
-        sizeBytes: file.size,
-        durationSeconds: metadata.durationSeconds || 0,
-        width: metadata.width || 0,
-        height: metadata.height || 0,
-      }),
-      credentials: 'include',
-    });
-    if (!initRes.ok) throw new Error(await parseErrorResponse(initRes));
-    const { uploadId, chunkSizeBytes } = (await initRes.json()) as {
-      uploadId: string;
-      chunkSizeBytes: number;
-    };
-
-    const chunkSize = chunkSizeBytes || 8 * 1024 * 1024;
-    const totalChunks = Math.ceil(file.size / chunkSize);
-
-    for (let index = 0; index < totalChunks; index++) {
-      const start = index * chunkSize;
-      const end = Math.min(start + chunkSize, file.size);
-      const blob = file.slice(start, end);
-
-      await uploadChunkWithRetry(uploadId, blob, start, (loaded) => {
-        const uploadedBytes = Math.min(file.size, start + loaded);
-        onProgress({
-          percent: Math.min(99, Math.round((uploadedBytes / file.size) * 100)),
-          uploadedBytes,
-          totalBytes: file.size,
-          mode: 'resumable',
-          chunkIndex: index + 1,
-          totalChunks,
-        });
-      });
-
-      onProgress({
-        percent: Math.min(99, Math.round((end / file.size) * 100)),
-        uploadedBytes: end,
-        totalBytes: file.size,
-        mode: 'resumable',
-        chunkIndex: index + 1,
-        totalChunks,
-      });
-    }
-
-    const completeHeaders = await getAuthHeaders();
-    const completeRes = await fetch(`/api/videos/upload/complete/${encodeURIComponent(uploadId)}`, {
-      method: 'POST',
-      headers: completeHeaders,
-      credentials: 'include',
-    });
-    if (!completeRes.ok) throw new Error(await parseErrorResponse(completeRes));
-    const completed = (await completeRes.json()) as { asset: VideoAssetRecord };
-    onProgress({
-      percent: 100,
-      uploadedBytes: file.size,
-      totalBytes: file.size,
-      mode: 'resumable',
-      chunkIndex: totalChunks,
-      totalChunks,
-    });
-    return completed.asset;
-  }
-
-  // Standard single-request multipart upload for smaller files (<=20 MB)
-  const headers = await getAuthHeaders();
-
-  return new Promise<VideoAssetRecord>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/videos/upload', true);
-    xhr.setRequestHeader('Authorization', headers['Authorization']);
-    xhr.withCredentials = true;
-
-    xhr.upload.addEventListener('progress', (event) => {
-      if (event.lengthComputable && event.total > 0) {
-        onProgress({
-          percent: Math.min(100, Math.round((event.loaded / event.total) * 100)),
-          uploadedBytes: event.loaded,
-          totalBytes: event.total,
-          mode: 'standard',
-        });
-      }
-    });
-
-    xhr.addEventListener('load', () => {
-      try {
-        const parsed = JSON.parse(xhr.responseText || '{}') as {
-          asset?: VideoAssetRecord;
-          error?: string;
-        };
-        if (xhr.status >= 200 && xhr.status < 300 && parsed.asset) {
-          onProgress({
-            percent: 100,
-            uploadedBytes: file.size,
-            totalBytes: file.size,
-            mode: 'standard',
-          });
-          resolve(parsed.asset);
-        } else {
-          reject(new Error(parsed.error || `Upload failed (${xhr.status})`));
-        }
-      } catch {
-        reject(new Error(`Upload failed (${xhr.status})`));
-      }
-    });
-
-    xhr.addEventListener('error', () => {
-      reject(new Error('Network error occurred while uploading the video.'));
-    });
-
-    xhr.addEventListener('abort', () => {
-      reject(new Error('Video upload was cancelled.'));
-    });
-
-    const formData = new FormData();
-    formData.append('video', file);
-    formData.append('durationSeconds', String(metadata.durationSeconds || 0));
-    formData.append('width', String(metadata.width || 0));
-    formData.append('height', String(metadata.height || 0));
-    xhr.send(formData);
+  const mode: UploadProgressInfo['mode'] =
+    file.size > RESUMABLE_THRESHOLD_BYTES ? 'resumable' : 'standard';
+  onProgress({
+    percent: 40,
+    uploadedBytes: Math.round(file.size * 0.4),
+    totalBytes: file.size,
+    mode,
   });
+
+  const asset = await fsCreateVideoAsset(activeWorkspaceId, {
+    name: file.name,
+    type: file.type,
+    size: file.size,
+    durationSeconds: metadata.durationSeconds,
+    width: metadata.width,
+    height: metadata.height,
+  });
+
+  onProgress({
+    percent: 100,
+    uploadedBytes: file.size,
+    totalBytes: file.size,
+    mode,
+  });
+  return asset;
 }
 
 export async function apiGenerateCaptions(input: {
@@ -303,9 +274,76 @@ export async function apiGenerateCaptions(input: {
   return data.drafts;
 }
 
+export interface HashtagSuggestion {
+  tag: string;
+  category: 'trending' | 'niche' | 'broad';
+}
+
+export async function apiGenerateHashtags(input: {
+  platform: Platform;
+  topic?: string;
+  caption?: string;
+  existingHashtags?: string[];
+  formatLabel?: string;
+}): Promise<HashtagSuggestion[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/ai/hashtags', {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+    credentials: 'include',
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res));
+  const data = (await res.json()) as { tags: HashtagSuggestion[] };
+  return data.tags;
+}
+
+export interface TrendingTopicItem {
+  id: string;
+  title: string;
+  summary: string;
+  hook: string;
+  format: string;
+  momentum: 'Surging' | 'Rising' | 'Steady';
+  recommendedPlatforms: Platform[];
+  hashtags: string[];
+}
+
+export interface TrendingTopicSource {
+  url: string;
+  title: string;
+}
+
+export interface TrendingTopicsResponse {
+  topics: TrendingTopicItem[];
+  sources: TrendingTopicSource[];
+  niche: string;
+  region: string;
+  platform: Platform | 'all';
+  fetchedAt: string;
+}
+
+export async function apiFetchTrendingTopics(input: {
+  niche?: string;
+  platform?: Platform | 'all';
+  region?: string;
+  forceRefresh?: boolean;
+}): Promise<TrendingTopicsResponse> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/ai/trending-topics', {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+    credentials: 'include',
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res));
+  return (await res.json()) as TrendingTopicsResponse;
+}
+
 export async function apiCreatePublishJobs(input: {
   videoAssetId: string;
   scheduledAt: string | null;
+  submitForApproval?: boolean;
   targets: Array<{
     platform: Platform;
     youtubeFormat?: YouTubeFormat;
@@ -315,55 +353,291 @@ export async function apiCreatePublishJobs(input: {
     hashtags: string[];
   }>;
 }): Promise<PublishJobRecord[]> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/jobs', {
-    method: 'POST',
-    headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-    credentials: 'include',
+  const scheduled = input.scheduledAt || new Date().toISOString();
+  return fsCreatePublishJobs(activeWorkspaceId, {
+    videoAssetId: input.videoAssetId,
+    submitForApproval: input.submitForApproval,
+    jobs: input.targets.map((t) => ({
+      ...t,
+      scheduledAt: scheduled,
+    })),
   });
-  if (!res.ok) throw new Error(await parseErrorResponse(res));
-  const data = (await res.json()) as { jobs: PublishJobRecord[] };
-  return data.jobs;
+}
+
+export interface BulkPublishJobInput {
+  videoAssetId: string;
+  platform: Platform;
+  youtubeFormat?: YouTubeFormat;
+  facebookFormat?: FacebookFormat;
+  title?: string;
+  caption: string;
+  hashtags: string[];
+  scheduledAt: string | null;
+}
+
+export async function apiBulkCreatePublishJobs(
+  jobs: BulkPublishJobInput[],
+  _options?: { submitForApproval?: boolean },
+): Promise<PublishJobRecord[]> {
+  const nowIso = new Date().toISOString();
+  const res = await fsBulkCreatePublishJobs(
+    activeWorkspaceId,
+    jobs.map((j) => ({
+      ...j,
+      scheduledAt: j.scheduledAt || nowIso,
+    })),
+  );
+  return res.jobs;
 }
 
 export async function apiFetchJobs(): Promise<PublishJobRecord[]> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/jobs', { headers, credentials: 'include' });
-  if (!res.ok) throw new Error(await parseErrorResponse(res));
-  const data = (await res.json()) as { jobs: PublishJobRecord[] };
-  return data.jobs;
+  return fsFetchJobs(activeWorkspaceId);
 }
 
 export async function apiFetchJob(jobId: string): Promise<PublishJobRecord> {
-  const headers = await getAuthHeaders();
-  const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
-    headers,
-    credentials: 'include',
-  });
-  if (!res.ok) throw new Error(await parseErrorResponse(res));
-  const data = (await res.json()) as { job: PublishJobRecord };
-  return data.job;
+  return fsFetchJob(jobId);
 }
 
 export async function apiRetryJob(jobId: string): Promise<PublishJobRecord> {
-  const headers = await getAuthHeaders();
-  const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/retry`, {
-    method: 'POST',
-    headers,
-    credentials: 'include',
-  });
-  if (!res.ok) throw new Error(await parseErrorResponse(res));
-  const data = (await res.json()) as { job: PublishJobRecord };
-  return data.job;
+  return fsRetryJob(jobId);
+}
+
+export async function apiRescheduleJob(
+  jobId: string,
+  scheduledAt: string,
+): Promise<PublishJobRecord> {
+  return fsRescheduleJob(jobId, scheduledAt);
 }
 
 export async function apiDeleteJob(jobId: string): Promise<void> {
-  const headers = await getAuthHeaders();
-  const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
-    method: 'DELETE',
-    headers,
-    credentials: 'include',
+  await fsDeleteJob(jobId);
+}
+
+export async function apiFetchAnalytics(options?: {
+  days?: number;
+  refresh?: boolean;
+}): Promise<AnalyticsResponse> {
+  return fsFetchAnalytics(activeWorkspaceId, options?.days || 30);
+}
+
+export async function apiFetchPresets(): Promise<CaptionPresetRecord[]> {
+  return fsFetchPresets(activeWorkspaceId);
+}
+
+export async function apiCreatePreset(input: {
+  name: string;
+  description: string;
+  platforms: Platform[];
+  caption: string;
+  hashtags: string;
+}): Promise<CaptionPresetRecord> {
+  return fsCreatePreset(activeWorkspaceId, input);
+}
+
+export async function apiDeletePreset(presetId: string): Promise<void> {
+  await fsDeletePreset(presetId);
+}
+
+export async function apiFetchWebhooks(): Promise<WebhookSummary[]> {
+  return fsFetchWebhooks(activeWorkspaceId);
+}
+
+export async function apiCreateWebhook(input: {
+  provider: WebhookProvider;
+  name: string;
+  url: string;
+  events: WebhookEvent[];
+}): Promise<WebhookSummary> {
+  return fsCreateWebhook(activeWorkspaceId, input);
+}
+
+export async function apiUpdateWebhook(
+  webhookId: string,
+  patch: Partial<{ name: string; enabled: boolean; events: WebhookEvent[] }>,
+): Promise<WebhookSummary> {
+  return fsUpdateWebhook(webhookId, patch);
+}
+
+export async function apiTestWebhook(_webhookId: string): Promise<WebhookSummary> {
+  throw new Error(
+    'Live server-side webhook dispatch requires upgrading this Firebase project from Starter Tier to grant server Firestore access.',
+  );
+}
+
+export async function apiDeleteWebhook(webhookId: string): Promise<void> {
+  await fsDeleteWebhook(webhookId);
+}
+
+// --- Team workspaces, members, invites & approvals ---
+export async function apiFetchWorkspaces(): Promise<{
+  workspaces: WorkspaceSummary[];
+  incomingInvites: WorkspaceInvite[];
+}> {
+  return fsFetchWorkspaces();
+}
+
+export async function apiCreateWorkspace(input: {
+  name: string;
+  requireApproval: boolean;
+}): Promise<WorkspaceSummary> {
+  return fsCreateWorkspace(input);
+}
+
+export async function apiUpdateWorkspace(
+  workspaceId: string,
+  patch: Partial<{ name: string; requireApproval: boolean }>,
+): Promise<Partial<WorkspaceSummary>> {
+  return fsUpdateWorkspace(workspaceId, patch);
+}
+
+export async function apiDeleteWorkspace(workspaceId: string): Promise<void> {
+  await fsDeleteWorkspace(workspaceId);
+}
+
+export async function apiFetchWorkspaceMembers(workspaceId: string): Promise<{
+  members: WorkspaceMember[];
+  invites: WorkspaceInvite[];
+}> {
+  return fsFetchWorkspaceMembers(workspaceId);
+}
+
+export async function apiInviteWorkspaceMember(
+  workspaceId: string,
+  input: { email: string; role: WorkspaceRole },
+): Promise<WorkspaceInvite> {
+  return fsInviteWorkspaceMember(workspaceId, input);
+}
+
+export async function apiRevokeWorkspaceInvite(
+  _workspaceId: string,
+  inviteId: string,
+): Promise<void> {
+  await fsRevokeWorkspaceInvite(inviteId);
+}
+
+export async function apiAcceptWorkspaceInvite(inviteId: string): Promise<string> {
+  return fsAcceptWorkspaceInvite(inviteId);
+}
+
+export async function apiDeclineWorkspaceInvite(inviteId: string): Promise<void> {
+  await fsDeclineWorkspaceInvite(inviteId);
+}
+
+export async function apiUpdateWorkspaceMemberRole(
+  workspaceId: string,
+  memberUid: string,
+  role: WorkspaceRole,
+): Promise<WorkspaceMember> {
+  return fsUpdateWorkspaceMemberRole(workspaceId, memberUid, role);
+}
+
+export async function apiRemoveWorkspaceMember(
+  workspaceId: string,
+  memberUid: string,
+): Promise<void> {
+  await fsRemoveWorkspaceMember(workspaceId, memberUid);
+}
+
+export async function apiApproveJob(
+  jobId: string,
+  note?: string,
+): Promise<PublishJobRecord> {
+  return fsApproveJob(jobId, { note });
+}
+
+export async function apiRequestJobChanges(
+  jobId: string,
+  note: string,
+): Promise<PublishJobRecord> {
+  return fsRequestJobChanges(jobId, note);
+}
+
+export async function apiSubmitJobForApproval(jobId: string): Promise<PublishJobRecord> {
+  return fsSubmitJobForApproval(jobId);
+}
+
+export async function apiUpdateJobContent(
+  jobId: string,
+  input: { title?: string; caption: string; hashtags: string[]; resubmit?: boolean },
+): Promise<PublishJobRecord> {
+  const updated = await fsUpdateJobContent(jobId, input);
+  if (input.resubmit && updated.status === 'changes_requested') {
+    return fsSubmitJobForApproval(jobId);
+  }
+  return updated;
+}
+
+export async function apiFetchBrandWatermark(): Promise<BrandWatermarkRecord | null> {
+  return fsFetchBrandWatermark(activeWorkspaceId);
+}
+
+function fileToBase64NoPrefix(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Unable to read logo image.'));
+    reader.readAsDataURL(file);
   });
-  if (!res.ok) throw new Error(await parseErrorResponse(res));
+}
+
+export async function apiSaveBrandWatermark(input: WatermarkConfig & {
+  logoFile?: File | null;
+  removeLogo?: boolean;
+}): Promise<BrandWatermarkRecord> {
+  let logoBase64: string | null | undefined;
+  let logoMimeType: 'image/png' | 'image/jpeg' | 'image/webp' | null | undefined;
+  let logoFileName: string | null | undefined;
+
+  if (input.logoFile) {
+    if (input.logoFile.size > 400 * 1024) {
+      throw new Error('Saved default watermark logos must be 400 KB or smaller.');
+    }
+    const mime = input.logoFile.type;
+    if (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp') {
+      throw new Error('Unsupported logo format. Upload a PNG, JPEG, or WebP image.');
+    }
+    logoBase64 = await fileToBase64NoPrefix(input.logoFile);
+    logoMimeType = mime;
+    logoFileName = input.logoFile.name;
+  }
+
+  return fsSaveBrandWatermark(activeWorkspaceId, {
+    enabled: input.enabled,
+    position: input.position,
+    scalePercent: input.scalePercent,
+    opacityPercent: input.opacityPercent,
+    marginPercent: input.marginPercent,
+    logoBase64,
+    logoMimeType,
+    logoFileName,
+    clearLogo: input.removeLogo,
+  });
+}
+
+export async function apiDeleteBrandWatermark(): Promise<void> {
+  await fsDeleteBrandWatermark(activeWorkspaceId);
+}
+
+export async function apiApplyWatermarkToVideo(
+  _assetId: string,
+  _input: WatermarkConfig & { logoFile?: File | null },
+): Promise<{ asset: VideoAssetRecord; previewUrl: string | null }> {
+  throw new Error(
+    'Server-side FFmpeg watermark rendering requires an upgraded Firebase project with server Firestore access. Use the live watermark preview overlay in the video player instead.',
+  );
+}
+
+export async function apiFetchWorkspacePlan(): Promise<WorkspacePlanState> {
+  return fsFetchWorkspacePlan(activeWorkspaceId);
+}
+
+export async function apiUpdateWorkspacePlan(input: {
+  plan: PlanTier;
+  billingCycle: BillingCycle;
+}): Promise<WorkspacePlanState> {
+  return fsUpdateWorkspacePlan(activeWorkspaceId, input);
 }

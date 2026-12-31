@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowUpRight,
   CheckCircle2,
+  Download,
   Link2,
   RefreshCw,
   RotateCcw,
@@ -19,6 +20,7 @@ import {
   type PublishJobRecord,
 } from '../types';
 import { formatDuration, formatTimestamp } from '../lib/format';
+import { downloadPublishHistoryCsv } from '../lib/csvExport';
 import { PlatformIcon } from './PlatformIcons';
 import { StatusLabel } from './StatusLabel';
 
@@ -36,6 +38,8 @@ interface DashboardViewProps {
 
 const FILTER_OPTIONS: Array<{ value: 'all' | JobStatus; label: string }> = [
   { value: 'all', label: 'All' },
+  { value: 'pending_approval', label: 'Pending approval' },
+  { value: 'changes_requested', label: 'Changes requested' },
   { value: 'queued', label: 'Queued' },
   { value: 'uploading', label: 'Uploading' },
   { value: 'published', label: 'Published' },
@@ -63,13 +67,21 @@ export function DashboardView({
     let uploading = 0;
     let published = 0;
     let failed = 0;
+    let pendingApproval = 0;
     for (const job of jobs) {
       if (job.status === 'queued') queued++;
       else if (job.status === 'uploading') uploading++;
       else if (job.status === 'published') published++;
       else if (job.status === 'failed') failed++;
+      else if (job.status === 'pending_approval') pendingApproval++;
     }
-    return { total: jobs.length, queued: queued + uploading, published, failed };
+    return {
+      total: jobs.length,
+      queued: queued + uploading,
+      published,
+      failed,
+      pendingApproval,
+    };
   }, [jobs]);
 
   const filteredJobs = useMemo(() => {
@@ -268,6 +280,20 @@ export function DashboardView({
               className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-[#E2E8F0] rounded-lg text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
             />
           </div>
+          <button
+            type="button"
+            disabled={loading || filteredJobs.length === 0}
+            onClick={() => downloadPublishHistoryCsv(filteredJobs)}
+            title={
+              filteredJobs.length === 0
+                ? 'No jobs to export'
+                : `Export ${filteredJobs.length} ${filteredJobs.length === 1 ? 'job' : 'jobs'} to CSV`
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] bg-white border border-[#E2E8F0] rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5 text-[#475569]" />
+            Export CSV
+          </button>
           <button
             type="button"
             onClick={onRefresh}

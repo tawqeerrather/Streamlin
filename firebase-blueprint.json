@@ -123,6 +123,14 @@
         "fileDeleted": {
           "type": "boolean"
         },
+        "watermarkApplied": {
+          "type": "boolean"
+        },
+        "sourceAssetId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "uploadedAt": {
           "type": "string",
           "format": "date-time"
@@ -182,7 +190,45 @@
         },
         "status": {
           "type": "string",
-          "enum": ["queued", "uploading", "published", "failed"]
+          "enum": ["pending_approval", "changes_requested", "queued", "uploading", "published", "failed"]
+        },
+        "workspaceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdByEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["not_required", "pending", "approved", "changes_requested"]
+        },
+        "reviewNote": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "reviewedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reviewedByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "platformPostId": {
           "type": "string",
@@ -242,6 +288,110 @@
         }
       },
       "required": ["userId", "videoAssetId", "platform", "captionText", "hashtags", "generatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Shared team workspace isolating social accounts, video assets, webhooks, presets, and publish jobs.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 80 },
+        "ownerUserId": { "type": "string", "maxLength": 128 },
+        "isPersonal": { "type": "boolean" },
+        "requireApproval": { "type": "boolean" },
+        "plan": { "type": "string", "enum": ["free", "pro"] },
+        "billingCycle": { "type": "string", "enum": ["monthly", "annual"] },
+        "planStatus": { "type": "string", "enum": ["preview", "active"] },
+        "planUpdatedAt": { "type": "string", "format": "date-time" },
+        "planUpdatedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerUserId", "requireApproval", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Role-based team membership binding a Firebase Auth user to a team workspace.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 512 },
+        "role": { "type": "string", "enum": ["owner", "admin", "editor", "reviewer"] },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "userId", "email", "displayName", "role", "joinedAt", "updatedAt"]
+    },
+    "WorkspaceInvite": {
+      "title": "WorkspaceInvite",
+      "description": "Email invitation to join a team workspace with a pre-assigned role.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "workspaceName": { "type": "string", "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["owner", "admin", "editor", "reviewer"] },
+        "invitedByUid": { "type": "string", "maxLength": 128 },
+        "invitedByName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "workspaceName", "email", "role", "invitedByUid", "status", "createdAt", "updatedAt"]
+    },
+    "CaptionPreset": {
+      "title": "CaptionPreset",
+      "description": "Reusable caption, hashtag, and target platform preset scoped to a personal or team workspace.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 200 },
+        "platforms": { "type": "array" },
+        "caption": { "type": "string", "maxLength": 2200 },
+        "hashtags": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "platforms", "createdAt", "updatedAt"]
+    },
+    "Webhook": {
+      "title": "Webhook",
+      "description": "Encrypted Discord or Slack webhook endpoint scoped to a personal or team workspace.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "provider": { "type": "string", "enum": ["discord", "slack"] },
+        "name": { "type": "string", "maxLength": 60 },
+        "urlEncrypted": { "type": "string", "maxLength": 4096 },
+        "maskedUrl": { "type": "string", "maxLength": 256 },
+        "events": { "type": "array" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "provider", "name", "urlEncrypted", "maskedUrl", "events", "enabled", "createdAt", "updatedAt"]
+    },
+    "BrandWatermark": {
+      "title": "BrandWatermark",
+      "description": "Server-only workspace brand watermark logo and default overlay placement configuration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "enabled": { "type": "boolean" },
+        "position": { "type": "string", "enum": ["top-left", "top-right", "bottom-left", "bottom-right", "center"] },
+        "scalePercent": { "type": "integer" },
+        "opacityPercent": { "type": "integer" },
+        "marginPercent": { "type": "integer" },
+        "logoFileName": { "type": "string", "maxLength": 255 },
+        "logoMimeType": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp"] },
+        "logoBase64": { "type": "string", "maxLength": 600000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "enabled", "position", "scalePercent", "opacityPercent", "marginPercent", "updatedAt"]
     }
   },
   "firestore": {
@@ -259,11 +409,35 @@
     },
     "/publishJobs/{jobId}": {
       "schema": { "$ref": "#/entities/PublishJob" },
-      "description": "Per-platform publishing jobs created and processed by the server scheduler."
+      "description": "Per-platform publishing jobs with optional team approval state, created and processed server-side."
     },
     "/aiCaptions/{captionId}": {
       "schema": { "$ref": "#/entities/AiCaption" },
       "description": "AI-generated caption drafts associated with video assets."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Team and personal workspace metadata, approval settings, and preview plan tier."
+    },
+    "/workspaceMembers/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Role-based membership documents keyed by {workspaceId}_{userId}."
+    },
+    "/workspaceInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/WorkspaceInvite" },
+      "description": "Pending and historical team invitations secured by verified email."
+    },
+    "/captionPresets/{presetId}": {
+      "schema": { "$ref": "#/entities/CaptionPreset" },
+      "description": "Reusable caption presets scoped by workspace/user ID."
+    },
+    "/webhooks/{webhookId}": {
+      "schema": { "$ref": "#/entities/Webhook" },
+      "description": "Owner/admin-only Discord/Slack webhook endpoint metadata (no raw secret URLs stored client-side)."
+    },
+    "/brandWatermarks/{workspaceId}": {
+      "schema": { "$ref": "#/entities/BrandWatermark" },
+      "description": "Saved brand logo and watermark placement defaults per workspace."
     }
   }
 }

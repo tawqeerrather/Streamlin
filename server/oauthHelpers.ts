@@ -7,7 +7,8 @@ const MEDIA_URL_TTL_MS = 60 * 60 * 1000; // 1 hour for Instagram Reels async fet
 
 interface PendingStateEntry {
   nonceHash: string;
-  userId: string;
+  userId: string; // Workspace scopeId where OAuth tokens are stored
+  actorUid?: string; // Authenticated user who started the flow
   platform: Platform;
   codeVerifier?: string;
   expiresAt: number;

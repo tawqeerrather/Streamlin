@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { adminDb } from './firebaseAdmin.ts';
 import { publishJobToPlatform } from './publishers.ts';
+import { dispatchUserWebhooks } from './webhooks.ts';
 import { getDestinationLabel, type PublishJobRecord, type StatusHistoryEvent } from '../src/types.ts';
 
 const POLL_INTERVAL_MS = 15_000;
@@ -157,6 +158,18 @@ async function processJob(jobId: string): Promise<void> {
       ],
       updatedAt: nowIso,
     });
+
+    const destination = getDestinationLabel(job.platform, {
+      youtubeFormat: job.youtubeFormat,
+      facebookFormat: job.facebookFormat,
+    });
+    void dispatchUserWebhooks(job.userId, 'published', {
+      title: job.title || job.videoFileName,
+      destination,
+      message: `Published successfully to ${destination}.`,
+      postUrl: result.platformPostUrl || null,
+      attemptCount: job.attemptCount,
+    });
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : 'Publishing failed unexpectedly.';
     const nowMs = Date.now();
@@ -197,6 +210,18 @@ async function processJob(jobId: string): Promise<void> {
           },
         ],
         updatedAt: nowIso,
+      });
+
+      const destination = getDestinationLabel(job.platform, {
+        youtubeFormat: job.youtubeFormat,
+        facebookFormat: job.facebookFormat,
+      });
+      void dispatchUserWebhooks(job.userId, 'failed', {
+        title: job.title || job.videoFileName,
+        destination,
+        message: `Failed after ${job.attemptCount} attempts.`,
+        errorMessage,
+        attemptCount: job.attemptCount,
       });
     }
   } finally {

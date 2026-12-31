@@ -4,7 +4,7 @@ import { getRedirectUri } from '../oauthHelpers.ts';
 const THREADS_AUTH_URL = 'https://threads.net/oauth/authorize';
 const THREADS_API_BASE = 'https://graph.threads.net';
 
-export const THREADS_SCOPES = ['threads_basic', 'threads_content_publish'];
+export const THREADS_SCOPES = ['threads_basic', 'threads_content_publish', 'threads_manage_insights'];
 
 export interface ThreadsAccountResult {
   accessToken: string;

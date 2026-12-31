@@ -1,10 +1,20 @@
-import { AlertCircle, CheckCircle2, Clock, Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Loader2, RotateCcw, ShieldAlert } from 'lucide-react';
 import type { JobStatus } from '../types';
 
 const STATUS_META: Record<
   JobStatus,
   { label: string; colorClass: string; Icon: typeof Clock; spin?: boolean }
 > = {
+  pending_approval: {
+    label: 'Pending approval',
+    colorClass: 'text-[#6D28D9]',
+    Icon: ShieldAlert,
+  },
+  changes_requested: {
+    label: 'Changes requested',
+    colorClass: 'text-[#C2410C]',
+    Icon: RotateCcw,
+  },
   queued: {
     label: 'Queued',
     colorClass: 'text-[#B45309]',

@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Bookmark,
   CalendarClock,
   CheckCircle2,
+  FileSpreadsheet,
   Film,
+  Hash,
   Loader2,
+  Smartphone,
   Sparkles,
   Trash2,
   Upload,
@@ -14,25 +18,73 @@ import {
   PLATFORM_CHAR_LIMITS,
   PLATFORM_LABELS,
   getDestinationLabel,
+  type CaptionPresetRecord,
   type ConnectionSummary,
   type Platform,
   type PlatformDraftState,
+  type PlanTier,
   type PublishJobRecord,
+  type SubtitleStyleConfig,
   type VideoAssetRecord,
+  type WatermarkConfig,
 } from '../types';
 import {
+  apiApplyWatermarkToVideo,
+  apiCreatePreset,
   apiCreatePublishJobs,
+  apiDeletePreset,
+  apiFetchBrandWatermark,
+  apiFetchPresets,
   apiGenerateCaptions,
+  apiGenerateHashtags,
+  apiSaveBrandWatermark,
   apiUploadVideo,
+  type HashtagSuggestion,
   type UploadProgressInfo,
 } from '../lib/api';
 import { formatBytes, formatDuration, parseHashtagInput } from '../lib/format';
+import { PLAN_DEFINITIONS, formatMaxUploadMb } from '../lib/plans';
 import { PlatformIcon } from './PlatformIcons';
+import { BulkCsvUploadPanel } from './BulkCsvUploadPanel';
+import {
+  ALLOWED_WATERMARK_MIMES,
+  BrandWatermarkPanel,
+  MAX_RENDER_LOGO_BYTES,
+  getWatermarkOverlayStyle,
+  isSafeWatermarkPreviewSrc,
+} from './BrandWatermarkPanel';
+import {
+  MobileFeedPreview,
+  type MobilePreviewPlatform,
+} from './MobileFeedPreview';
+import { SubtitleStylePanel } from './SubtitleStylePanel';
+import {
+  getPreviewSubtitleWords,
+  getSubtitleContainerStyle,
+  getSubtitleStyleStorageKey,
+  getSubtitleTextStyle,
+  loadSavedSubtitleStyle,
+  saveSubtitleStyle,
+} from '../lib/subtitleStyle';
+
+export interface UploadStudioSeed {
+  key: number;
+  title: string;
+  description: string;
+  platforms: Platform[];
+  hashtags: string[];
+}
 
 interface UploadStudioViewProps {
   connections: ConnectionSummary[];
   onGoToConnections: () => void;
   onJobsCreated: (jobs: PublishJobRecord[]) => void;
+  workspaceRole?: import('../types').WorkspaceRole;
+  isTeamWorkspace?: boolean;
+  requireApproval?: boolean;
+  initialDraftSeed?: UploadStudioSeed | null;
+  onClearDraftSeed?: () => void;
+  planTier?: PlanTier;
 }
 
 const ACCEPTED_MIME_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
@@ -133,9 +185,28 @@ export function UploadStudioView({
   connections,
   onGoToConnections,
   onJobsCreated,
+  workspaceRole = 'owner',
+  isTeamWorkspace = false,
+  requireApproval = false,
+  initialDraftSeed = null,
+  onClearDraftSeed,
+  planTier = 'free',
 }: UploadStudioViewProps) {
+  const maxUploadMb = PLAN_DEFINITIONS[planTier].limits.maxUploadMb;
+  const maxUploadBytes = maxUploadMb * 1024 * 1024;
+  const maxUploadLabel = formatMaxUploadMb(maxUploadMb);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sourceSectionRef = useRef<HTMLElement | null>(null);
+  const [studioMode, setStudioMode] = useState<'single' | 'bulk'>('single');
+  const [previewMode, setPreviewMode] = useState<'standard' | 'mobile'>('standard');
+  const [mobilePlatform, setMobilePlatform] = useState<MobilePreviewPlatform>('tiktok');
+  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyleConfig>(() =>
+    loadSavedSubtitleStyle(getSubtitleStyleStorageKey('default')),
+  );
+  const [submitForApproval, setSubmitForApproval] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const mustWaitForApproval = isTeamWorkspace && requireApproval && workspaceRole === 'editor';
+  const isReviewer = workspaceRole === 'reviewer';
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -152,12 +223,66 @@ export function UploadStudioView({
   const [description, setDescription] = useState('');
   const [drafts, setDrafts] = useState<Record<Platform, PlatformDraftState>>(initialDrafts);
   const [generatingAi, setGeneratingAi] = useState(false);
+  const [generatingTagsFor, setGeneratingTagsFor] = useState<Platform | null>(null);
+  const [tagSuggestions, setTagSuggestions] = useState<Partial<Record<Platform, HashtagSuggestion[]>>>({});
+
+  const [presets, setPresets] = useState<CaptionPresetRecord[]>([]);
+  const [presetName, setPresetName] = useState('');
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [showPresetForm, setShowPresetForm] = useState(false);
 
   const [scheduleMode, setScheduleMode] = useState<'now' | 'later'>('now');
   const [scheduledLocal, setScheduledLocal] = useState(getDefaultScheduleValue);
 
   const [submitting, setSubmitting] = useState(false);
+  const [stampingStatus, setStampingStatus] = useState<'idle' | 'preview' | 'publish'>('idle');
   const [error, setError] = useState<string | null>(null);
+
+  const [watermarkConfig, setWatermarkConfig] = useState<WatermarkConfig>({
+    enabled: false,
+    position: 'bottom-right',
+    scalePercent: 18,
+    opacityPercent: 85,
+    marginPercent: 4,
+  });
+  const [watermarkLogoFile, setWatermarkLogoFile] = useState<File | null>(null);
+  const [watermarkLocalUrl, setWatermarkLocalUrl] = useState<string | null>(null);
+  const [savedLogoDataUrl, setSavedLogoDataUrl] = useState<string | null>(null);
+  const [savedLogoFileName, setSavedLogoFileName] = useState<string | null>(null);
+  const [ignoreSavedLogo, setIgnoreSavedLogo] = useState(false);
+  const [savingWatermarkDefault, setSavingWatermarkDefault] = useState(false);
+  const [watermarkSavedNotice, setWatermarkSavedNotice] = useState(false);
+  const [stampedResult, setStampedResult] = useState<{
+    signature: string;
+    asset: VideoAssetRecord;
+    previewUrl: string | null;
+  } | null>(null);
+  const [showingRenderedPreview, setShowingRenderedPreview] = useState(false);
+  const [loadedTrendTitle, setLoadedTrendTitle] = useState<string | null>(null);
+  const appliedSeedKeyRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!initialDraftSeed || appliedSeedKeyRef.current === initialDraftSeed.key) return;
+    appliedSeedKeyRef.current = initialDraftSeed.key;
+    setDescription(initialDraftSeed.description);
+    setLoadedTrendTitle(initialDraftSeed.title);
+    const seedTags = initialDraftSeed.hashtags.join(' ');
+    const targetSet = new Set(initialDraftSeed.platforms);
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const platform of ALL_PLATFORMS) {
+        const shouldEnable = targetSet.size > 0 ? targetSet.has(platform) : next[platform].enabled;
+        next[platform] = {
+          ...next[platform],
+          enabled: shouldEnable,
+          title: shouldEnable && !next[platform].title ? initialDraftSeed.title.slice(0, 90) : next[platform].title,
+          hashtags: shouldEnable && seedTags ? seedTags : next[platform].hashtags,
+        };
+      }
+      return next;
+    });
+    onClearDraftSeed?.();
+  }, [initialDraftSeed, onClearDraftSeed]);
 
   useEffect(() => {
     return () => {
@@ -165,13 +290,146 @@ export function UploadStudioView({
     };
   }, [previewUrl]);
 
+  useEffect(() => {
+    return () => {
+      if (watermarkLocalUrl) URL.revokeObjectURL(watermarkLocalUrl);
+    };
+  }, [watermarkLocalUrl]);
+
+  useEffect(() => {
+    let active = true;
+    apiFetchPresets()
+      .then((list) => {
+        if (active) setPresets(list);
+      })
+      .catch(() => {
+        // Non-blocking: presets remain empty if offline or DB unavailable
+      });
+    apiFetchBrandWatermark()
+      .then((saved) => {
+        if (!active || !saved) return;
+        setWatermarkConfig({
+          enabled: saved.enabled,
+          position: saved.position,
+          scalePercent: saved.scalePercent,
+          opacityPercent: saved.opacityPercent,
+          marginPercent: saved.marginPercent,
+        });
+        if (saved.hasLogo && saved.logoDataUrl) {
+          setSavedLogoDataUrl(saved.logoDataUrl);
+          setSavedLogoFileName(saved.logoFileName || 'brand-logo.png');
+        }
+      })
+      .catch(() => {
+        // Non-blocking: watermark remains unconfigured if DB unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const activeLogoPreviewSrc = watermarkLocalUrl
+    ? watermarkLocalUrl
+    : !ignoreSavedLogo
+      ? savedLogoDataUrl
+      : null;
+  const activeLogoFileName = watermarkLogoFile
+    ? watermarkLogoFile.name
+    : !ignoreSavedLogo
+      ? savedLogoFileName
+      : null;
+  const hasSavedLogo = Boolean(savedLogoDataUrl);
+  const watermarkSignature = uploadedAsset
+    ? JSON.stringify({
+        assetId: uploadedAsset.id,
+        position: watermarkConfig.position,
+        scalePercent: watermarkConfig.scalePercent,
+        opacityPercent: watermarkConfig.opacityPercent,
+        marginPercent: watermarkConfig.marginPercent,
+        logoKey: watermarkLogoFile
+          ? `local:${watermarkLogoFile.name}:${watermarkLogoFile.size}:${watermarkLogoFile.lastModified}`
+          : !ignoreSavedLogo && savedLogoDataUrl
+            ? `saved:${savedLogoFileName || ''}:${savedLogoDataUrl.length}`
+            : 'none',
+      })
+    : '';
+  const hasCurrentRenderedPreview = Boolean(
+    stampedResult && watermarkSignature && stampedResult.signature === watermarkSignature,
+  );
+
   const connectionMap = new Map(connections.map((c) => [c.platform, c]));
   const selectedPlatforms = ALL_PLATFORMS.filter((p) => drafts[p].enabled);
+
+  const handleSavePreset = async () => {
+    const name = presetName.trim();
+    if (!name) {
+      setError('Enter a name for your preset.');
+      return;
+    }
+    const primary = selectedPlatforms[0] ? drafts[selectedPlatforms[0]] : null;
+    setSavingPreset(true);
+    setError(null);
+    try {
+      const created = await apiCreatePreset({
+        name,
+        description: description.trim(),
+        platforms: selectedPlatforms,
+        caption: primary?.caption.trim() || '',
+        hashtags: primary?.hashtags.trim() || '',
+      });
+      setPresets((prev) => [created, ...prev]);
+      setPresetName('');
+      setShowPresetForm(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save preset.');
+    } finally {
+      setSavingPreset(false);
+    }
+  };
+
+  const handleApplyPreset = (preset: CaptionPresetRecord) => {
+    setError(null);
+    if (preset.description) setDescription(preset.description);
+    setDrafts((prev) => {
+      const next = { ...prev };
+      const targetSet = new Set(preset.platforms);
+      for (const platform of ALL_PLATFORMS) {
+        const shouldEnable = targetSet.size > 0 ? targetSet.has(platform) : next[platform].enabled;
+        next[platform] = {
+          ...next[platform],
+          enabled: shouldEnable,
+          caption:
+            shouldEnable && preset.caption ? preset.caption : next[platform].caption,
+          hashtags:
+            shouldEnable && preset.hashtags ? preset.hashtags : next[platform].hashtags,
+        };
+      }
+      return next;
+    });
+  };
+
+  const handleDeletePreset = async (presetId: string) => {
+    setError(null);
+    try {
+      await apiDeletePreset(presetId);
+      setPresets((prev) => prev.filter((item) => item.id !== presetId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete preset.');
+    }
+  };
 
   const inspectAndUploadFile = async (file: File) => {
     setError(null);
     if (!ACCEPTED_MIME_TYPES.includes(file.type)) {
       setError('Unsupported file format. Please select an MP4, MOV, or WebM video.');
+      return;
+    }
+    if (file.size > maxUploadBytes) {
+      const upgradeHint =
+        planTier === 'free' ? ' Upgrade to Pro for uploads up to 2 GB.' : '';
+      setError(
+        `This video (${formatBytes(file.size)}) exceeds your ${PLAN_DEFINITIONS[planTier].name} plan limit of ${maxUploadLabel}.${upgradeHint}`,
+      );
       return;
     }
 
@@ -180,6 +438,8 @@ export function UploadStudioView({
     setSelectedFile(file);
     setPreviewUrl(localUrl);
     setUploadedAsset(null);
+    setStampedResult(null);
+    setShowingRenderedPreview(false);
     setUploadProgress({
       percent: 0,
       uploadedBytes: 0,
@@ -244,9 +504,113 @@ export function UploadStudioView({
     setSelectedFile(null);
     setPreviewUrl(null);
     setUploadedAsset(null);
+    setStampedResult(null);
+    setShowingRenderedPreview(false);
     setUploadProgress({ percent: 0, uploadedBytes: 0, totalBytes: 0, mode: 'standard' });
     setVideoMeta({ durationSeconds: 0, width: 0, height: 0 });
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleWatermarkConfigChange = (patch: Partial<WatermarkConfig>) => {
+    setWatermarkConfig((prev) => ({ ...prev, ...patch }));
+    setWatermarkSavedNotice(false);
+    if (showingRenderedPreview) setShowingRenderedPreview(false);
+  };
+
+  const handleSelectWatermarkLogo = (file: File) => {
+    setError(null);
+    if (!ALLOWED_WATERMARK_MIMES.includes(file.type)) {
+      setError('Unsupported logo format. Upload a PNG, JPEG, or WebP image.');
+      return;
+    }
+    if (file.size > MAX_RENDER_LOGO_BYTES) {
+      setError('Logo image must be 2 MB or smaller.');
+      return;
+    }
+    if (watermarkLocalUrl) URL.revokeObjectURL(watermarkLocalUrl);
+    const localUrl = URL.createObjectURL(file);
+    setWatermarkLogoFile(file);
+    setWatermarkLocalUrl(localUrl);
+    setIgnoreSavedLogo(false);
+    setWatermarkSavedNotice(false);
+    setShowingRenderedPreview(false);
+  };
+
+  const handleRemoveWatermarkLogo = () => {
+    if (watermarkLocalUrl) URL.revokeObjectURL(watermarkLocalUrl);
+    setWatermarkLogoFile(null);
+    setWatermarkLocalUrl(null);
+    setIgnoreSavedLogo(true);
+    setWatermarkSavedNotice(false);
+    setShowingRenderedPreview(false);
+  };
+
+  const handleSaveWatermarkDefault = async () => {
+    setError(null);
+    setSavingWatermarkDefault(true);
+    setWatermarkSavedNotice(false);
+    try {
+      const saved = await apiSaveBrandWatermark({
+        ...watermarkConfig,
+        logoFile: watermarkLogoFile,
+        removeLogo: ignoreSavedLogo && !watermarkLogoFile,
+      });
+      setWatermarkConfig({
+        enabled: saved.enabled,
+        position: saved.position,
+        scalePercent: saved.scalePercent,
+        opacityPercent: saved.opacityPercent,
+        marginPercent: saved.marginPercent,
+      });
+      if (saved.hasLogo && saved.logoDataUrl) {
+        setSavedLogoDataUrl(saved.logoDataUrl);
+        setSavedLogoFileName(saved.logoFileName || 'brand-logo.png');
+        if (watermarkLocalUrl) URL.revokeObjectURL(watermarkLocalUrl);
+        setWatermarkLocalUrl(null);
+        setWatermarkLogoFile(null);
+        setIgnoreSavedLogo(false);
+      } else {
+        setSavedLogoDataUrl(null);
+        setSavedLogoFileName(null);
+      }
+      setWatermarkSavedNotice(true);
+      setTimeout(() => setWatermarkSavedNotice(false), 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save brand watermark default.');
+    } finally {
+      setSavingWatermarkDefault(false);
+    }
+  };
+
+  const handlePreviewWatermarkStamp = async () => {
+    setError(null);
+    if (!uploadedAsset) {
+      setError('Upload a video before previewing the stamped output.');
+      return;
+    }
+    if (!activeLogoPreviewSrc) {
+      setError('Upload a creator logo image before applying a brand watermark.');
+      return;
+    }
+    setStampingStatus('preview');
+    try {
+      const result = await apiApplyWatermarkToVideo(uploadedAsset.id, {
+        ...watermarkConfig,
+        logoFile: watermarkLogoFile,
+      });
+      setStampedResult({
+        signature: watermarkSignature,
+        asset: result.asset,
+        previewUrl: result.previewUrl,
+      });
+      if (result.previewUrl) {
+        setShowingRenderedPreview(true);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to stamp brand watermark.');
+    } finally {
+      setStampingStatus('idle');
+    }
   };
 
   const togglePlatform = (platform: Platform) => {
@@ -303,6 +667,81 @@ export function UploadStudioView({
     }
   };
 
+  const handleSuggestHashtags = async (platform: Platform) => {
+    setError(null);
+    const draft = drafts[platform];
+    const topicText = [description.trim(), draft.title.trim()].filter(Boolean).join(' — ');
+    if (topicText.length < 5 && draft.caption.trim().length < 5) {
+      setError(
+        'Enter a short video description or draft caption so Gemini can suggest relevant hashtags.',
+      );
+      return;
+    }
+
+    setGeneratingTagsFor(platform);
+    try {
+      const existing = parseHashtagInput(draft.hashtags);
+      const suggestions = await apiGenerateHashtags({
+        platform,
+        topic: topicText || undefined,
+        caption: draft.caption.trim() || undefined,
+        existingHashtags: existing,
+        formatLabel: getDestinationLabel(platform, {
+          youtubeFormat: draft.youtubeFormat,
+          facebookFormat: draft.facebookFormat,
+        }),
+      });
+      setTagSuggestions((prev) => ({ ...prev, [platform]: suggestions }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not suggest hashtags.');
+    } finally {
+      setGeneratingTagsFor(null);
+    }
+  };
+
+  const toggleSuggestedTag = (platform: Platform, tag: string) => {
+    const normalized = tag.startsWith('#') ? tag : `#${tag}`;
+    setDrafts((prev) => {
+      const current = parseHashtagInput(prev[platform].hashtags);
+      const key = normalized.toLowerCase();
+      const exists = current.some((t) => t.toLowerCase() === key);
+      const updated = exists
+        ? current.filter((t) => t.toLowerCase() !== key)
+        : [...current, normalized];
+      return {
+        ...prev,
+        [platform]: {
+          ...prev[platform],
+          hashtags: updated.join(' '),
+        },
+      };
+    });
+  };
+
+  const addAllSuggestedTags = (platform: Platform) => {
+    const suggestions = tagSuggestions[platform] || [];
+    if (suggestions.length === 0) return;
+    setDrafts((prev) => {
+      const current = parseHashtagInput(prev[platform].hashtags);
+      const seen = new Set(current.map((t) => t.toLowerCase()));
+      const merged = [...current];
+      for (const item of suggestions) {
+        const key = item.tag.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          merged.push(item.tag);
+        }
+      }
+      return {
+        ...prev,
+        [platform]: {
+          ...prev[platform],
+          hashtags: merged.join(' '),
+        },
+      };
+    });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -341,11 +780,38 @@ export function UploadStudioView({
       scheduledIso = parsedDate.toISOString();
     }
 
+    if (watermarkConfig.enabled && !activeLogoPreviewSrc) {
+      setError('Upload a creator logo image or turn off Brand watermark before publishing.');
+      return;
+    }
+
     setSubmitting(true);
     try {
+      let targetAssetId = uploadedAsset.id;
+
+      if (watermarkConfig.enabled && activeLogoPreviewSrc) {
+        if (hasCurrentRenderedPreview && stampedResult) {
+          targetAssetId = stampedResult.asset.id;
+        } else {
+          setStampingStatus('publish');
+          const stamped = await apiApplyWatermarkToVideo(uploadedAsset.id, {
+            ...watermarkConfig,
+            logoFile: watermarkLogoFile,
+          });
+          setStampedResult({
+            signature: watermarkSignature,
+            asset: stamped.asset,
+            previewUrl: stamped.previewUrl,
+          });
+          targetAssetId = stamped.asset.id;
+          setStampingStatus('idle');
+        }
+      }
+
       const created = await apiCreatePublishJobs({
-        videoAssetId: uploadedAsset.id,
+        videoAssetId: targetAssetId,
         scheduledAt: scheduledIso,
+        submitForApproval: isTeamWorkspace ? mustWaitForApproval || submitForApproval : false,
         targets: selectedPlatforms.map((platform) => ({
           platform,
           youtubeFormat: platform === 'youtube' ? drafts.youtube.youtubeFormat : undefined,
@@ -359,14 +825,93 @@ export function UploadStudioView({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create publish jobs.');
     } finally {
+      setStampingStatus('idle');
       setSubmitting(false);
     }
   };
 
   const disconnectedSelected = selectedPlatforms.filter((p) => !connectionMap.get(p)?.connected);
 
+  const modeSwitcher = (
+    <div className="inline-flex items-center p-1 bg-[#F1F5F9] rounded-lg">
+      <button
+        type="button"
+        onClick={() => setStudioMode('single')}
+        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+          studioMode === 'single'
+            ? 'bg-white text-[#0F172A] border border-[#E2E8F0]'
+            : 'text-[#475569] hover:text-[#0F172A]'
+        }`}
+      >
+        <Film className="w-3.5 h-3.5" />
+        Single video
+      </button>
+      <button
+        type="button"
+        onClick={() => setStudioMode('bulk')}
+        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+          studioMode === 'bulk'
+            ? 'bg-white text-[#0F172A] border border-[#E2E8F0]'
+            : 'text-[#475569] hover:text-[#0F172A]'
+        }`}
+      >
+        <FileSpreadsheet className="w-3.5 h-3.5" />
+        Bulk CSV upload
+      </button>
+    </div>
+  );
+
+  if (studioMode === 'bulk') {
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {modeSwitcher}
+          <p className="text-xs text-[#64748B]">
+            Upload multiple short-form videos and schedule dozens of posts from one CSV sheet.
+          </p>
+        </div>
+        <BulkCsvUploadPanel
+          connections={connections}
+          onGoToConnections={onGoToConnections}
+          onJobsCreated={onJobsCreated}
+          planTier={planTier}
+        />
+      </div>
+    );
+  }
+
+  if (isReviewer) {
+    return (
+      <div className="bg-white border border-[#E2E8F0] rounded-xl p-8 text-center space-y-2 max-w-lg mx-auto">
+        <h2 className="text-base font-semibold text-[#0F172A]">Reviewer access</h2>
+        <p className="text-sm text-[#475569] leading-relaxed">
+          Your role in this team workspace is <span className="font-medium text-[#0F172A]">Reviewer</span>. You can inspect upcoming posts and approve or request changes from <span className="font-medium text-[#0F172A]">Team & Approvals</span>, but cannot upload new videos.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {modeSwitcher}
+      </div>
+      {loadedTrendTitle && (
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl text-xs text-[#1E40AF]">
+          <p className="min-w-0 truncate">
+            Loaded trending topic: <span className="font-semibold">{loadedTrendTitle}</span>
+            <span className="mx-1.5" aria-hidden="true">·</span>
+            <span>Starter hashtags and platforms pre-selected</span>
+          </p>
+          <button
+            type="button"
+            onClick={() => setLoadedTrendTitle(null)}
+            className="text-xs font-medium text-[#1D4ED8] hover:underline whitespace-nowrap shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {error && (
         <div
           role="alert"
@@ -381,13 +926,84 @@ export function UploadStudioView({
         {/* Left column: Video dropzone + target platforms + schedule */}
         <div className="xl:col-span-5 space-y-6">
           {/* 1. Video Upload Card */}
-          <section className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[#0F172A]">1. Source video</h2>
-              <span className="text-xs text-[#64748B]">MP4, MOV, WebM</span>
+          <section
+            ref={sourceSectionRef}
+            className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm font-semibold text-[#0F172A] whitespace-nowrap">
+                  1. Source video
+                </h2>
+                <span className="text-xs text-[#64748B] whitespace-nowrap">MP4, MOV, WebM</span>
+              </div>
+
+              <div className="inline-flex items-center p-0.5 bg-[#F1F5F9] rounded-lg shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode('standard')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    previewMode === 'standard'
+                      ? 'bg-white text-[#0F172A] border border-[#E2E8F0]'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <Film className="w-3 h-3" />
+                  Standard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode('mobile')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    previewMode === 'mobile'
+                      ? 'bg-white text-[#0F172A] border border-[#E2E8F0]'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <Smartphone className="w-3 h-3" />
+                  Mobile frame
+                </button>
+              </div>
             </div>
 
-            {!selectedFile ? (
+            {previewMode === 'mobile' && (
+              <div className="space-y-3">
+                <MobileFeedPreview
+                  platform={mobilePlatform}
+                  onSelectPlatform={setMobilePlatform}
+                  videoSrc={
+                    showingRenderedPreview && stampedResult?.previewUrl
+                      ? stampedResult.previewUrl
+                      : previewUrl
+                  }
+                  videoMeta={videoMeta}
+                  accountHandle={connectionMap.get(mobilePlatform)?.platformAccountName || ''}
+                  caption={drafts[mobilePlatform].caption}
+                  hashtags={drafts[mobilePlatform].hashtags}
+                  watermarkConfig={watermarkConfig}
+                  watermarkLogoSrc={activeLogoPreviewSrc}
+                  showingRenderedPreview={Boolean(
+                    showingRenderedPreview && stampedResult?.previewUrl,
+                  )}
+                  subtitleStyle={subtitleStyle}
+                />
+
+                {!selectedFile && (
+                  <div className="flex justify-center pt-1">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#0F172A] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[#2563EB]" />
+                      Choose video
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!selectedFile && previewMode === 'standard' ? (
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -417,18 +1033,86 @@ export function UploadStudioView({
                   Drop your video here, or browse
                 </p>
                 <p className="mt-1 text-xs text-[#64748B]">
-                  Short-form vertical (9:16) or landscape up to 500 MB
+                  Short-form vertical (9:16) or landscape up to {maxUploadLabel}
                 </p>
               </div>
-            ) : (
+            ) : selectedFile ? (
               <div className="space-y-3">
-                {previewUrl && (
-                  <div className="bg-[#0F172A] rounded-lg overflow-hidden aspect-video flex items-center justify-center">
-                    <video
-                      src={previewUrl}
-                      controls
-                      className="max-h-56 w-full object-contain"
-                    />
+                {previewMode === 'standard' && previewUrl && (
+                  <div className="bg-[#0F172A] rounded-lg overflow-hidden flex items-center justify-center p-1 relative">
+                    <div
+                      className="relative inline-flex items-center justify-center max-w-full max-h-64 overflow-hidden"
+                      style={
+                        videoMeta.width > 0 && videoMeta.height > 0
+                          ? { aspectRatio: `${videoMeta.width} / ${videoMeta.height}` }
+                          : undefined
+                      }
+                    >
+                      <video
+                        key={showingRenderedPreview && stampedResult?.previewUrl ? stampedResult.previewUrl : previewUrl}
+                        src={
+                          showingRenderedPreview && stampedResult?.previewUrl
+                            ? stampedResult.previewUrl
+                            : previewUrl
+                        }
+                        controls
+                        className="max-h-64 w-full h-full object-contain block"
+                      />
+                      {watermarkConfig.enabled &&
+                        !(showingRenderedPreview && stampedResult?.previewUrl) &&
+                        isSafeWatermarkPreviewSrc(activeLogoPreviewSrc) && (
+                          <div
+                            className="pointer-events-none absolute"
+                            style={getWatermarkOverlayStyle(watermarkConfig)}
+                          >
+                            <img
+                              src={activeLogoPreviewSrc!}
+                              alt=""
+                              aria-hidden="true"
+                              className="w-full h-auto object-contain block drop-shadow"
+                            />
+                          </div>
+                        )}
+                      {subtitleStyle.enabled && (() => {
+                        const activeCap =
+                          drafts[mobilePlatform].caption ||
+                          drafts[ALL_PLATFORMS.find((p) => drafts[p].enabled) ?? 'tiktok'].caption;
+                        const { words } = getPreviewSubtitleWords(
+                          activeCap,
+                          subtitleStyle.maxWordsPerLine,
+                        );
+                        const activeIdx = Math.min(words.length - 1, Math.floor(words.length / 2));
+                        return (
+                          <div
+                            className="pointer-events-none absolute z-10"
+                            style={getSubtitleContainerStyle(subtitleStyle, false)}
+                          >
+                            <span style={getSubtitleTextStyle(subtitleStyle, 0.72)}>
+                              {words.map((word, idx) => (
+                                <span
+                                  key={`${word}-${idx}`}
+                                  style={
+                                    idx === activeIdx
+                                      ? { color: subtitleStyle.highlightColor }
+                                      : undefined
+                                  }
+                                >
+                                  {word}
+                                  {idx < words.length - 1 ? ' ' : ''}
+                                </span>
+                              ))}
+                            </span>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                    {watermarkConfig.enabled && isSafeWatermarkPreviewSrc(activeLogoPreviewSrc) && (
+                      <span className="pointer-events-none absolute top-2 left-2 px-2 py-0.5 text-[10px] font-medium rounded bg-[#0F172A]/80 text-white border border-white/15">
+                        {showingRenderedPreview && stampedResult?.previewUrl
+                          ? 'Rendered MP4'
+                          : 'Live watermark preview'}
+                      </span>
+                    )}
                   </div>
                 )}
 
@@ -509,7 +1193,7 @@ export function UploadStudioView({
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
 
             <input
               ref={fileInputRef}
@@ -519,6 +1203,27 @@ export function UploadStudioView({
               className="hidden"
             />
           </section>
+
+          <BrandWatermarkPanel
+            config={watermarkConfig}
+            onChangeConfig={handleWatermarkConfigChange}
+            logoPreviewSrc={activeLogoPreviewSrc}
+            logoFileName={activeLogoFileName}
+            logoFileSize={watermarkLogoFile?.size ?? null}
+            hasSavedLogo={hasSavedLogo && !ignoreSavedLogo}
+            canSaveDefault
+            savingDefault={savingWatermarkDefault}
+            defaultSavedNotice={watermarkSavedNotice}
+            canPreviewStamp={Boolean(uploadedAsset && !uploadingFile && activeLogoPreviewSrc)}
+            stampingPreview={stampingStatus === 'preview'}
+            hasRenderedPreview={hasCurrentRenderedPreview && Boolean(stampedResult?.previewUrl)}
+            showingRenderedPreview={showingRenderedPreview && hasCurrentRenderedPreview}
+            onSelectLogoFile={handleSelectWatermarkLogo}
+            onRemoveLogo={handleRemoveWatermarkLogo}
+            onSaveDefault={() => void handleSaveWatermarkDefault()}
+            onPreviewStamp={() => void handlePreviewWatermarkStamp()}
+            onTogglePreviewSource={(show) => setShowingRenderedPreview(show)}
+          />
 
           {/* 2. Target Platforms */}
           <section className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-4">
@@ -663,8 +1368,79 @@ export function UploadStudioView({
           </section>
         </div>
 
-        {/* Right column: AI description + per-platform caption editors + submit */}
+        {/* Right column: Saved presets + AI description + per-platform caption editors + submit */}
         <div className="xl:col-span-7 space-y-6">
+          <section className="bg-white border border-[#E2E8F0] rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bookmark className="w-4 h-4 text-[#2563EB]" />
+                <h2 className="text-sm font-semibold text-[#0F172A]">Saved presets</h2>
+                <span className="text-xs font-mono text-[#64748B] tabular-nums">{presets.length}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPresetForm((prev) => !prev)}
+                className="text-xs font-medium text-[#2563EB] hover:text-[#1D4ED8]"
+              >
+                {showPresetForm ? 'Cancel' : '+ Save current setup'}
+              </button>
+            </div>
+
+            {showPresetForm && (
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={presetName}
+                  onChange={(e) => setPresetName(e.target.value)}
+                  placeholder="Preset name (e.g. Daily Shorts + Reels)"
+                  className="flex-1 px-3 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded-lg text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={savingPreset}
+                  onClick={() => void handleSavePreset()}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+                >
+                  {savingPreset && <Loader2 className="w-3 h-3 animate-spin" />}
+                  Save preset
+                </button>
+              </div>
+            )}
+
+            {presets.length === 0 ? (
+              <p className="text-xs text-[#64748B]">
+                Save reusable platform bundles, descriptions, and default hashtags for faster repeat uploads.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {presets.map((preset) => (
+                  <div
+                    key={preset.id}
+                    className="inline-flex items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleApplyPreset(preset)}
+                      className="px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8] transition-colors"
+                      title={`Apply preset (${preset.platforms.length} platforms)`}
+                    >
+                      {preset.name}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeletePreset(preset.id)}
+                      aria-label={`Delete preset ${preset.name}`}
+                      className="px-1.5 py-1.5 text-[#94A3B8] hover:text-[#DC2626] border-l border-[#E2E8F0] transition-colors"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
           <section className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-4">
             <div className="space-y-1">
               <h2 className="text-sm font-semibold text-[#0F172A]">4. Generate captions with Gemini</h2>
@@ -710,6 +1486,27 @@ export function UploadStudioView({
             </div>
           </section>
 
+          {/* Subtitle style & font customization */}
+          <SubtitleStylePanel
+            config={subtitleStyle}
+            caption={
+              drafts[selectedPlatforms.includes(mobilePlatform) ? mobilePlatform : (selectedPlatforms[0] ?? mobilePlatform)].caption
+            }
+            durationSeconds={videoMeta.durationSeconds}
+            fileName={selectedFile?.name || 'streamline-subtitles'}
+            platformLabel={
+              PLATFORM_LABELS[
+                selectedPlatforms.includes(mobilePlatform)
+                  ? mobilePlatform
+                  : (selectedPlatforms[0] ?? mobilePlatform)
+              ]
+            }
+            onChange={(next) => {
+              setSubtitleStyle(next);
+              saveSubtitleStyle(getSubtitleStyleStorageKey('default'), next);
+            }}
+          />
+
           {/* Editable captions per selected platform */}
           {selectedPlatforms.length > 0 ? (
             <section className="space-y-4">
@@ -735,13 +1532,32 @@ export function UploadStudioView({
                           <span className="text-xs text-[#64748B]">· AI draft</span>
                         )}
                       </div>
-                      <span
-                        className={`text-xs font-mono tabular-nums ${
-                          overLimit ? 'text-[#B91C1C]' : 'text-[#64748B]'
-                        }`}
-                      >
-                        {draft.caption.length} / {charLimit}
-                      </span>
+                      <div className="flex items-center gap-3 shrink-0">
+                        {(platform === 'tiktok' || platform === 'instagram') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreviewMode('mobile');
+                              setMobilePlatform(platform);
+                              sourceSectionRef.current?.scrollIntoView({
+                                behavior: 'smooth',
+                                block: 'nearest',
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[#2563EB] hover:text-[#1D4ED8] whitespace-nowrap"
+                          >
+                            <Smartphone className="w-3.5 h-3.5" />
+                            Preview frame
+                          </button>
+                        )}
+                        <span
+                          className={`text-xs font-mono tabular-nums ${
+                            overLimit ? 'text-[#B91C1C]' : 'text-[#64748B]'
+                          }`}
+                        >
+                          {draft.caption.length} / {charLimit}
+                        </span>
+                      </div>
                     </div>
 
                     {(platform === 'youtube' ||
@@ -787,13 +1603,28 @@ export function UploadStudioView({
                       />
                     </div>
 
-                    <div className="space-y-1">
-                      <label
-                        htmlFor={`hashtags-${platform}`}
-                        className="block text-xs font-medium text-[#475569]"
-                      >
-                        Hashtags
-                      </label>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor={`hashtags-${platform}`}
+                          className="block text-xs font-medium text-[#475569]"
+                        >
+                          Hashtags
+                        </label>
+                        <button
+                          type="button"
+                          disabled={generatingTagsFor !== null}
+                          onClick={() => void handleSuggestHashtags(platform)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#2563EB] hover:bg-[#EFF6FF] border border-[#BFDBFE] rounded-md transition-colors disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {generatingTagsFor === platform ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Hash className="w-3 h-3" />
+                          )}
+                          {generatingTagsFor === platform ? 'Suggesting…' : 'Suggest tags'}
+                        </button>
+                      </div>
                       <input
                         id={`hashtags-${platform}`}
                         type="text"
@@ -802,6 +1633,58 @@ export function UploadStudioView({
                         placeholder="#shortform #creator #lightingtips"
                         className="w-full px-3 py-2 text-sm font-mono bg-white border border-[#E2E8F0] rounded-lg text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
                       />
+
+                      {tagSuggestions[platform] && tagSuggestions[platform]!.length > 0 && (
+                        <div className="p-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
+                            <span>Click tags to add or remove</span>
+                            <div className="flex items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => addAllSuggestedTags(platform)}
+                                className="font-medium text-[#2563EB] hover:text-[#1D4ED8]"
+                              >
+                                Add all
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTagSuggestions((prev) => ({ ...prev, [platform]: [] }))
+                                }
+                                className="hover:text-[#0F172A]"
+                              >
+                                Dismiss
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {tagSuggestions[platform]!.map((suggestion) => {
+                              const currentTags = parseHashtagInput(draft.hashtags).map((t) =>
+                                t.toLowerCase(),
+                              );
+                              const active = currentTags.includes(suggestion.tag.toLowerCase());
+                              return (
+                                <button
+                                  key={suggestion.tag}
+                                  type="button"
+                                  onClick={() => toggleSuggestedTag(platform, suggestion.tag)}
+                                  title={`${suggestion.category} tag`}
+                                  className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-mono rounded-md border transition-colors ${
+                                    active
+                                      ? 'bg-[#EFF6FF] border-[#93C5FD] text-[#1D4ED8]'
+                                      : 'bg-white border-[#E2E8F0] text-[#334155] hover:border-[#93C5FD]'
+                                  }`}
+                                >
+                                  <span>{suggestion.tag}</span>
+                                  <span className="text-[10px] font-sans opacity-65">
+                                    {suggestion.category}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -814,25 +1697,53 @@ export function UploadStudioView({
           )}
 
           {/* Submit bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-[#E2E8F0]">
-            <p className="text-xs text-[#64748B]">
-              Creates {selectedPlatforms.length}{' '}
-              {selectedPlatforms.length === 1 ? 'publish job' : 'publish jobs'} with automatic retry (up to 3 attempts).
-            </p>
-            <button
-              type="submit"
-              disabled={submitting || uploadingFile || !uploadedAsset || selectedPlatforms.length === 0}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-            >
-              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              {scheduleMode === 'now'
-                ? submitting
-                  ? 'Queueing…'
-                  : 'Publish now'
-                : submitting
-                  ? 'Scheduling…'
-                  : 'Schedule publish jobs'}
-            </button>
+          <div className="flex flex-col gap-3 pt-2 border-t border-[#E2E8F0]">
+            {isTeamWorkspace && !mustWaitForApproval && (
+              <label className="flex items-center gap-2 text-xs text-[#334155] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={submitForApproval}
+                  onChange={(e) => setSubmitForApproval(e.target.checked)}
+                  className="rounded border-[#CBD5E1] text-[#2563EB]"
+                />
+                <span>Send to Team & Approvals queue instead of publishing directly</span>
+              </label>
+            )}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs text-[#64748B]">
+                {mustWaitForApproval
+                  ? `Submits ${selectedPlatforms.length} ${selectedPlatforms.length === 1 ? 'draft' : 'drafts'} to Approvals — nothing publishes until reviewed.`
+                  : submitForApproval && isTeamWorkspace
+                    ? `Saves ${selectedPlatforms.length} ${selectedPlatforms.length === 1 ? 'draft' : 'drafts'} for team review before publishing.`
+                    : `Creates ${selectedPlatforms.length} ${selectedPlatforms.length === 1 ? 'publish job' : 'publish jobs'} with automatic retry (up to 3 attempts).`}
+              </p>
+              <button
+                type="submit"
+                disabled={
+                  submitting ||
+                  uploadingFile ||
+                  stampingStatus === 'preview' ||
+                  !uploadedAsset ||
+                  selectedPlatforms.length === 0
+                }
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                {stampingStatus === 'publish'
+                  ? 'Stamping watermark…'
+                  : mustWaitForApproval || (submitForApproval && isTeamWorkspace)
+                    ? submitting
+                      ? 'Submitting…'
+                      : 'Submit for approval'
+                    : scheduleMode === 'now'
+                      ? submitting
+                        ? 'Queueing…'
+                        : 'Publish now'
+                      : submitting
+                        ? 'Scheduling…'
+                        : 'Schedule publish jobs'}
+              </button>
+            </div>
           </div>
         </div>
       </div>

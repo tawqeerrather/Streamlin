@@ -1,31 +1,71 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
+  BarChart3,
+  CalendarDays,
+  Check,
+  ChevronDown,
+  CreditCard,
   LayoutDashboard,
   Link2,
   Loader2,
   LogOut,
   Menu,
+  Plus,
+  TrendingUp,
   Upload,
+  Users,
+  Webhook,
   X,
 } from 'lucide-react';
 import { auth, ensureUserProfile, googleProvider } from './lib/firebase';
 import {
+  apiApproveJob,
   apiDeleteJob,
   apiFetchConnections,
   apiFetchJob,
   apiFetchJobs,
+  apiFetchWorkspaces,
+  apiRequestJobChanges,
+  apiRescheduleJob,
   apiRetryJob,
+  apiSubmitJobForApproval,
+  setActiveWorkspaceId,
+  type TrendingTopicItem,
 } from './lib/api';
-import type { ConnectionSummary, PublishJobRecord } from './types';
+import {
+  hasWorkspacePermission,
+  type ConnectionSummary,
+  type PlanTier,
+  type PublishJobRecord,
+  type WorkspaceInvite,
+  type WorkspaceSummary,
+} from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BrandMark, PlatformIcon } from './components/PlatformIcons';
 import { DashboardView } from './components/DashboardView';
-import { UploadStudioView } from './components/UploadStudioView';
+import { CalendarView } from './components/CalendarView';
+import { AnalyticsView } from './components/AnalyticsView';
+import { TrendingTopicsView } from './components/TrendingTopicsView';
+import { UploadStudioView, type UploadStudioSeed } from './components/UploadStudioView';
 import { ConnectionsView } from './components/ConnectionsView';
+import { WebhooksView } from './components/WebhooksView';
+import { TeamApprovalsView } from './components/TeamApprovalsView';
+import { PlansBillingView } from './components/PlansBillingView';
 import { JobDetailView } from './components/JobDetailView';
+import { NotificationBell } from './components/NotificationBell';
 
-type ActiveRoute = 'dashboard' | 'upload' | 'connections' | 'job';
+type ActiveRoute =
+  | 'dashboard'
+  | 'calendar'
+  | 'analytics'
+  | 'trends'
+  | 'upload'
+  | 'connections'
+  | 'webhooks'
+  | 'team'
+  | 'plans'
+  | 'job';
 
 function StreamlineApp() {
   const [authReady, setAuthReady] = useState(false);
@@ -49,7 +89,14 @@ function StreamlineApp() {
   const [connectionsLoading, setConnectionsLoading] = useState(false);
   const [connectionsError, setConnectionsError] = useState<string | null>(null);
 
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
+  const [incomingInvites, setIncomingInvites] = useState<WorkspaceInvite[]>([]);
+  const [activeWsId, setActiveWsId] = useState<string | null>(null);
+  const [wsMenuOpen, setWsMenuOpen] = useState(false);
+
   const [toast, setToast] = useState<string | null>(null);
+  const [studioSeed, setStudioSeed] = useState<UploadStudioSeed | null>(null);
+  const [activePlanTier, setActivePlanTier] = useState<PlanTier>('free');
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -63,6 +110,15 @@ function StreamlineApp() {
       setUser(nextUser);
       setAuthReady(true);
       if (nextUser) {
+        let savedWsId: string | null = null;
+        try {
+          savedWsId = window.localStorage.getItem(`streamline_active_ws_${nextUser.uid}`);
+        } catch {
+          savedWsId = null;
+        }
+        const initialId = savedWsId || nextUser.uid;
+        setActiveWsId(initialId);
+        setActiveWorkspaceId(initialId === nextUser.uid ? null : initialId);
         try {
           await ensureUserProfile(nextUser);
         } catch (err) {
@@ -72,6 +128,10 @@ function StreamlineApp() {
         setJobs([]);
         setConnections([]);
         setActiveJob(null);
+        setWorkspaces([]);
+        setIncomingInvites([]);
+        setActiveWsId(null);
+        setActiveWorkspaceId(null);
       }
     });
     return unsubscribe;
@@ -120,12 +180,45 @@ function StreamlineApp() {
     }
   }, []);
 
-  // Load initial workspace data once signed in
+  const loadWorkspaces = useCallback(async () => {
+    const current = auth.currentUser;
+    if (!current) return;
+    try {
+      const data = await apiFetchWorkspaces();
+      setWorkspaces(data.workspaces);
+      setIncomingInvites(data.incomingInvites);
+      // Fallback to personal workspace if saved team workspace no longer exists or access revoked
+      setActiveWsId((prev) => {
+        const chosen = prev || current.uid;
+        if (data.workspaces.some((w) => w.id === chosen)) {
+          setActiveWorkspaceId(chosen === current.uid ? null : chosen);
+          return chosen;
+        }
+        setActiveWorkspaceId(null);
+        try {
+          window.localStorage.setItem(`streamline_active_ws_${current.uid}`, current.uid);
+        } catch {
+          // ignore
+        }
+        return current.uid;
+      });
+    } catch {
+      // Keep personal fallback silently
+    }
+  }, []);
+
+  // Load initial workspace list once signed in
   useEffect(() => {
     if (!authReady || !user) return;
+    void loadWorkspaces();
+  }, [authReady, user, loadWorkspaces]);
+
+  // Reload workspace-scoped data whenever active workspace changes
+  useEffect(() => {
+    if (!authReady || !user || !activeWsId) return;
     void loadJobs();
     void loadConnections();
-  }, [authReady, user, loadJobs, loadConnections]);
+  }, [authReady, user, activeWsId, loadJobs, loadConnections]);
 
   // Live polling ONLY when there are queued or uploading jobs
   const hasActiveJobs = jobs.some((j) => j.status === 'queued' || j.status === 'uploading');
@@ -182,6 +275,17 @@ function StreamlineApp() {
     showToast('Job queued for retry.');
   };
 
+  const handleRescheduleJob = async (jobId: string, scheduledAt: string) => {
+    const updated = await apiRescheduleJob(jobId, scheduledAt);
+    setJobs((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    if (selectedJobId === updated.id) setActiveJob(updated);
+    const when = new Date(updated.scheduledAt).toLocaleString('en-US', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+    showToast(`Rescheduled for ${when}.`);
+  };
+
   const handleDeleteJob = async (jobId: string) => {
     await apiDeleteJob(jobId);
     setJobs((prev) => prev.filter((item) => item.id !== jobId));
@@ -191,10 +295,73 @@ function StreamlineApp() {
 
   const handleJobsCreated = (created: PublishJobRecord[]) => {
     setJobs((prev) => [...created, ...prev]);
+    const isApprovalBatch = created.some((j) => j.status === 'pending_approval');
     showToast(
-      `Created ${created.length} publish ${created.length === 1 ? 'job' : 'jobs'}.`,
+      isApprovalBatch
+        ? `Submitted ${created.length} ${created.length === 1 ? 'post' : 'posts'} for approval.`
+        : `Created ${created.length} publish ${created.length === 1 ? 'job' : 'jobs'}.`,
     );
-    openRoute('dashboard');
+    openRoute(isApprovalBatch ? 'team' : 'dashboard');
+  };
+
+  const handleSwitchWorkspace = useCallback(
+    (nextId: string) => {
+      if (!user) return;
+      setActiveWsId(nextId);
+      setActiveWorkspaceId(nextId === user.uid ? null : nextId);
+      setWsMenuOpen(false);
+      setSelectedJobId(null);
+      setActiveJob(null);
+      setActivePlanTier('free');
+      if (route === 'job') setRoute('dashboard');
+      try {
+        window.localStorage.setItem(`streamline_active_ws_${user.uid}`, nextId);
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [user, route],
+  );
+
+  const handleApproveJob = async (jobId: string, note?: string) => {
+    const updated = await apiApproveJob(jobId, note);
+    setJobs((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    if (selectedJobId === updated.id) setActiveJob(updated);
+    showToast('Post approved and queued for publishing.');
+    void loadWorkspaces();
+  };
+
+  const handleRequestChanges = async (jobId: string, note: string) => {
+    const updated = await apiRequestJobChanges(jobId, note);
+    setJobs((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    if (selectedJobId === updated.id) setActiveJob(updated);
+    showToast('Requested changes from editor.');
+    void loadWorkspaces();
+  };
+
+  const handleSubmitForApproval = async (jobId: string) => {
+    const updated = await apiSubmitJobForApproval(jobId);
+    setJobs((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    if (selectedJobId === updated.id) setActiveJob(updated);
+    showToast('Resubmitted for team approval.');
+    void loadWorkspaces();
+  };
+
+  const handleJobUpdated = (updated: PublishJobRecord) => {
+    setJobs((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    if (selectedJobId === updated.id) setActiveJob(updated);
+  };
+
+  const handleUseTrendingTopic = (topic: TrendingTopicItem) => {
+    setStudioSeed({
+      key: Date.now(),
+      title: topic.title,
+      description: `${topic.title} — ${topic.summary}\nOpening hook: "${topic.hook}"`,
+      platforms: topic.recommendedPlatforms,
+      hashtags: topic.hashtags,
+    });
+    showToast(`Loaded "${topic.title}" into Upload Studio.`);
+    openRoute('upload');
   };
 
   // Loading auth gate
@@ -307,16 +474,44 @@ function StreamlineApp() {
     );
   }
 
-  const navItems: Array<{ id: ActiveRoute; label: string; Icon: typeof LayoutDashboard }> = [
+  const activeWorkspace: WorkspaceSummary = workspaces.find((w) => w.id === activeWsId) || {
+    id: user.uid,
+    name: 'Personal workspace',
+    isPersonal: true,
+    ownerUserId: user.uid,
+    role: 'owner',
+    requireApproval: false,
+    memberCount: 1,
+    pendingApprovalsCount: 0,
+    createdAt: '',
+    updatedAt: '',
+  };
+  const pendingApprovalCount = jobs.filter((j) => j.status === 'pending_approval').length;
+  const totalTeamBadge = pendingApprovalCount + incomingInvites.length;
+  const canCreateJobs = hasWorkspacePermission(activeWorkspace.role, 'create_jobs');
+
+  const navItems: Array<{ id: ActiveRoute; label: string; Icon: typeof LayoutDashboard; badge?: number }> = [
     { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
+    { id: 'calendar', label: 'Calendar', Icon: CalendarDays },
+    { id: 'analytics', label: 'Analytics', Icon: BarChart3 },
+    { id: 'trends', label: 'Trends', Icon: TrendingUp },
     { id: 'upload', label: 'Upload Studio', Icon: Upload },
     { id: 'connections', label: 'Connections', Icon: Link2 },
+    { id: 'webhooks', label: 'Webhooks', Icon: Webhook },
+    { id: 'team', label: 'Team & Approvals', Icon: Users, badge: totalTeamBadge },
+    { id: 'plans', label: 'Plans', Icon: CreditCard },
   ];
 
   const pageTitle: Record<ActiveRoute, string> = {
     dashboard: 'Dashboard',
+    calendar: 'Calendar',
+    analytics: 'Analytics',
+    trends: 'Trending Topics',
     upload: 'Upload Studio',
     connections: 'Connections',
+    webhooks: 'Webhooks',
+    team: 'Team & Approvals',
+    plans: 'Plans & Billing',
     job: 'Job Details',
   };
 
@@ -331,22 +526,82 @@ function StreamlineApp() {
           </span>
         </div>
 
+        {/* Workspace switcher */}
+        <div className="px-3 pt-3 pb-1 relative">
+          <button
+            type="button"
+            onClick={() => setWsMenuOpen((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg transition-colors"
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[#0F172A] truncate">
+                {activeWorkspace.name}
+              </p>
+              <p className="text-[10px] text-[#64748B] capitalize">
+                {activeWorkspace.isPersonal ? 'Personal' : `${activeWorkspace.role} · Team`}
+                {' · '}
+                {activePlanTier === 'pro' ? 'Pro' : 'Free'}
+              </p>
+            </div>
+            <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+          </button>
+
+          {wsMenuOpen && (
+            <div className="absolute left-3 right-3 top-full mt-1 z-30 bg-white border border-[#E2E8F0] rounded-lg shadow-lg py-1">
+              {(workspaces.length > 0 ? workspaces : [activeWorkspace]).map((ws) => (
+                <button
+                  key={ws.id}
+                  type="button"
+                  onClick={() => handleSwitchWorkspace(ws.id)}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[#F8FAFC] text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-[#0F172A] truncate">{ws.name}</p>
+                    <p className="text-[10px] text-[#64748B] capitalize">{ws.role}</p>
+                  </div>
+                  {ws.id === activeWorkspace.id && (
+                    <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                  )}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setWsMenuOpen(false);
+                  openRoute('team');
+                }}
+                className="w-full flex items-center gap-1.5 px-3 py-2 mt-1 border-t border-[#E2E8F0] text-xs font-medium text-[#2563EB] hover:bg-[#EFF6FF]"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Manage workspaces
+              </button>
+            </div>
+          )}
+        </div>
+
         <nav className="flex-1 p-3 space-y-1" aria-label="Workspace navigation">
-          {navItems.map(({ id, label, Icon }) => {
+          {navItems.map(({ id, label, Icon, badge }) => {
             const active = route === id || (id === 'dashboard' && route === 'job');
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => openRoute(id)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-[#EFF6FF] text-[#1D4ED8]'
                     : 'text-[#475569] hover:text-[#0F172A] hover:bg-[#F8FAFC]'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{label}</span>
+                <span className="inline-flex items-center gap-2.5 min-w-0">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{label}</span>
+                </span>
+                {typeof badge === 'number' && badge > 0 && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono tabular-nums rounded-full bg-[#6D28D9] text-white shrink-0">
+                    {badge}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -407,22 +662,49 @@ function StreamlineApp() {
                 <X className="w-5 h-5" />
               </button>
             </div>
+            <div className="px-3 pt-3 pb-1">
+              <label htmlFor="mobile-ws-select" className="sr-only">
+                Active workspace
+              </label>
+              <select
+                id="mobile-ws-select"
+                value={activeWorkspace.id}
+                onChange={(e) => {
+                  handleSwitchWorkspace(e.target.value);
+                  setMobileMenuOpen(false);
+                }}
+                className="w-full px-3 py-2 text-xs font-medium text-[#0F172A] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg"
+              >
+                {(workspaces.length > 0 ? workspaces : [activeWorkspace]).map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.name} ({ws.role})
+                  </option>
+                ))}
+              </select>
+            </div>
             <nav className="flex-1 p-3 space-y-1">
-              {navItems.map(({ id, label, Icon }) => {
+              {navItems.map(({ id, label, Icon, badge }) => {
                 const active = route === id || (id === 'dashboard' && route === 'job');
                 return (
                   <button
                     key={id}
                     type="button"
                     onClick={() => openRoute(id)}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg ${
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg ${
                       active
                         ? 'bg-[#EFF6FF] text-[#1D4ED8]'
                         : 'text-[#475569] hover:text-[#0F172A]'
                     }`}
                   >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{label}</span>
+                    <span className="inline-flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    {typeof badge === 'number' && badge > 0 && (
+                      <span className="px-1.5 py-0.5 text-[10px] font-mono tabular-nums rounded-full bg-[#6D28D9] text-white shrink-0">
+                        {badge}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -459,6 +741,7 @@ function StreamlineApp() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <NotificationBell userId={user.uid} jobs={jobs} onOpenJob={handleOpenJob} />
             {route !== 'connections' && (
               <button
                 type="button"
@@ -470,7 +753,7 @@ function StreamlineApp() {
                 <span className="sm:hidden">Connect</span>
               </button>
             )}
-            {route !== 'upload' && (
+            {route !== 'upload' && canCreateJobs && (
               <button
                 type="button"
                 onClick={() => openRoute('upload')}
@@ -498,11 +781,68 @@ function StreamlineApp() {
             />
           )}
 
+          {route === 'calendar' && (
+            <CalendarView
+              jobs={jobs}
+              connections={connections}
+              loading={jobsLoading}
+              error={jobsError}
+              canCreateJobs={canCreateJobs}
+              workspaceRole={activeWorkspace.role}
+              isTeamWorkspace={
+                !activeWorkspace.isPersonal ||
+                activeWorkspace.memberCount > 1 ||
+                activeWorkspace.requireApproval
+              }
+              requireApproval={activeWorkspace.requireApproval}
+              onRefresh={() => void loadJobs()}
+              onOpenUpload={() => openRoute('upload')}
+              onOpenJob={handleOpenJob}
+              onRescheduleJob={handleRescheduleJob}
+              onBulkJobsCreated={(created) => {
+                setJobs((prev) => [...created, ...prev]);
+                const isApprovalBatch = created.some((j) => j.status === 'pending_approval');
+                showToast(
+                  isApprovalBatch
+                    ? `Submitted ${created.length} ${created.length === 1 ? 'post' : 'posts'} for approval.`
+                    : `Scheduled ${created.length} ${created.length === 1 ? 'job' : 'jobs'} on the calendar.`,
+                );
+              }}
+            />
+          )}
+
+          {route === 'analytics' && (
+            <AnalyticsView
+              onOpenConnections={() => openRoute('connections')}
+              onOpenUpload={() => openRoute('upload')}
+              onOpenJob={handleOpenJob}
+            />
+          )}
+
+          {route === 'trends' && (
+            <TrendingTopicsView
+              canCreateJobs={canCreateJobs}
+              onUseTopic={handleUseTrendingTopic}
+              onToast={showToast}
+            />
+          )}
+
           {route === 'upload' && (
             <UploadStudioView
+              key={activeWorkspace.id}
               connections={connections}
               onGoToConnections={() => openRoute('connections')}
               onJobsCreated={handleJobsCreated}
+              workspaceRole={activeWorkspace.role}
+              isTeamWorkspace={
+                !activeWorkspace.isPersonal ||
+                activeWorkspace.memberCount > 1 ||
+                activeWorkspace.requireApproval
+              }
+              requireApproval={activeWorkspace.requireApproval}
+              initialDraftSeed={studioSeed}
+              onClearDraftSeed={() => setStudioSeed(null)}
+              planTier={activePlanTier}
             />
           )}
 
@@ -516,14 +856,59 @@ function StreamlineApp() {
             />
           )}
 
+          {route === 'webhooks' && <WebhooksView onToast={showToast} />}
+
+          {route === 'team' && (
+            <TeamApprovalsView
+              currentUserId={user.uid}
+              workspaces={workspaces.length > 0 ? workspaces : [activeWorkspace]}
+              activeWorkspace={activeWorkspace}
+              incomingInvites={incomingInvites}
+              jobs={jobs}
+              onSwitchWorkspace={handleSwitchWorkspace}
+              onRefreshWorkspaces={loadWorkspaces}
+              onApproveJob={handleApproveJob}
+              onRequestChanges={handleRequestChanges}
+              onSubmitForApproval={handleSubmitForApproval}
+              onJobUpdated={handleJobUpdated}
+              onOpenJob={handleOpenJob}
+              onToast={showToast}
+            />
+          )}
+
+          {route === 'plans' && (
+            <PlansBillingView
+              key={activeWorkspace.id}
+              workspaceName={activeWorkspace.name}
+              isPrimaryOwner={activeWorkspace.ownerUserId === user.uid}
+              fallbackUsage={{
+                connectedAccounts: connections.filter((c) => c.connected).length,
+                postsThisMonth: jobs.filter((j) => {
+                  const now = new Date();
+                  const startMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+                  const createdMs = Date.parse(j.createdAt || '');
+                  return Number.isFinite(createdMs) && createdMs >= startMs;
+                }).length,
+                members: activeWorkspace.memberCount,
+                webhooks: 0,
+              }}
+              onPlanChanged={setActivePlanTier}
+              onToast={showToast}
+            />
+          )}
+
           {route === 'job' && (
             <JobDetailView
               job={activeJob}
               loading={activeJobLoading}
               error={activeJobError}
+              workspaceRole={activeWorkspace.role}
               onBack={() => openRoute('dashboard')}
               onRetry={handleRetryJob}
               onDelete={handleDeleteJob}
+              onApprove={handleApproveJob}
+              onRequestChanges={handleRequestChanges}
+              onSubmitForApproval={handleSubmitForApproval}
             />
           )}
         </main>

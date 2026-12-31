@@ -35,16 +35,90 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    // --- Entity validation blueprint (anti-update-gap) ---
+    function isValidPlatform(platform) {
+      return platform in [
+        'youtube', 'instagram', 'facebook', 'tiktok',
+        'linkedin', 'x', 'pinterest', 'threads', 'snapchat'
+      ];
+    }
+
+    function isValidRole(role) {
+      return role in ['owner', 'admin', 'editor', 'reviewer'];
+    }
+
+    function workspaceDocPath(workspaceId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId);
+    }
+
+    function memberDocPath(workspaceId, userId) {
+      return /databases/$(database)/documents/workspaceMembers/$(workspaceId + '_' + userId);
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return isSignedIn()
+        && isValidId(workspaceId)
+        && (
+          workspaceId == request.auth.uid
+          || exists(memberDocPath(workspaceId, request.auth.uid))
+        );
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isSignedIn()
+        && isValidId(workspaceId)
+        && (
+          workspaceId == request.auth.uid
+          || (
+            exists(workspaceDocPath(workspaceId))
+            && get(workspaceDocPath(workspaceId)).data.ownerUserId == request.auth.uid
+          )
+        );
+    }
+
+    function isWorkspaceAdminOrOwner(workspaceId) {
+      return isSignedIn()
+        && isValidId(workspaceId)
+        && (
+          workspaceId == request.auth.uid
+          || (
+            exists(memberDocPath(workspaceId, request.auth.uid))
+            && get(memberDocPath(workspaceId, request.auth.uid)).data.role in ['owner', 'admin']
+          )
+        );
+    }
+
+    function canCreateJobs(workspaceId) {
+      return isSignedIn()
+        && isValidId(workspaceId)
+        && (
+          workspaceId == request.auth.uid
+          || (
+            exists(memberDocPath(workspaceId, request.auth.uid))
+            && get(memberDocPath(workspaceId, request.auth.uid)).data.role in ['owner', 'admin', 'editor']
+          )
+        );
+    }
+
+    function canApproveJobs(workspaceId) {
+      return isSignedIn()
+        && isValidId(workspaceId)
+        && (
+          workspaceId == request.auth.uid
+          || (
+            exists(memberDocPath(workspaceId, request.auth.uid))
+            && get(memberDocPath(workspaceId, request.auth.uid)).data.role in ['owner', 'admin', 'reviewer']
+          )
+        );
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
         && data.uid is string
         && data.uid == request.auth.uid
         && data.uid == userId
-        && data.uid.size() > 0
-        && data.uid.size() <= 128
-        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.uid)
         && data.email is string
         && data.email.size() > 3
         && data.email.size() <= 254
@@ -54,6 +128,231 @@ service cloud.firestore {
         && data.displayName.size() <= 120
         && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['name', 'ownerUserId', 'requireApproval', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'name', 'ownerUserId', 'isPersonal', 'requireApproval',
+          'plan', 'billingCycle', 'planStatus', 'planUpdatedAt', 'planUpdatedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.ownerUserId is string
+        && isValidId(data.ownerUserId)
+        && (!('isPersonal' in data) || data.isPersonal is bool)
+        && data.requireApproval is bool
+        && (!('plan' in data) || data.plan in ['free', 'pro'])
+        && (!('billingCycle' in data) || data.billingCycle in ['monthly', 'annual'])
+        && (!('planStatus' in data) || data.planStatus in ['preview', 'active'])
+        && (!('planUpdatedAt' in data) || data.planUpdatedAt is timestamp)
+        && (!('planUpdatedByUid' in data) || (data.planUpdatedByUid is string && isValidId(data.planUpdatedByUid)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceMember(data) {
+      return data.keys().hasAll(['workspaceId', 'userId', 'email', 'displayName', 'role', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'userId', 'email', 'displayName', 'photoURL', 'role', 'inviteId', 'joinedAt', 'updatedAt'])
+        && data.workspaceId is string
+        && isValidId(data.workspaceId)
+        && data.userId is string
+        && isValidId(data.userId)
+        && data.email is string
+        && data.email.size() > 3
+        && data.email.size() <= 254
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 512))
+        && isValidRole(data.role)
+        && (!('inviteId' in data) || (data.inviteId is string && isValidId(data.inviteId)))
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceInvite(data) {
+      return data.keys().hasAll(['workspaceId', 'workspaceName', 'email', 'role', 'invitedByUid', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'workspaceName', 'email', 'role', 'invitedByUid', 'invitedByName', 'status', 'createdAt', 'updatedAt'])
+        && data.workspaceId is string
+        && isValidId(data.workspaceId)
+        && data.workspaceName is string
+        && data.workspaceName.size() >= 1
+        && data.workspaceName.size() <= 80
+        && data.email is string
+        && data.email.size() > 3
+        && data.email.size() <= 254
+        && isValidRole(data.role)
+        && data.invitedByUid is string
+        && isValidId(data.invitedByUid)
+        && (!('invitedByName' in data) || (data.invitedByName is string && data.invitedByName.size() <= 120))
+        && data.status in ['pending', 'accepted', 'declined', 'revoked']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVideoAsset(data) {
+      return data.keys().hasAll(['userId', 'fileName', 'mimeType', 'sizeBytes', 'durationSeconds', 'uploadedAt'])
+        && data.keys().hasOnly([
+          'userId', 'fileName', 'mimeType', 'sizeBytes', 'durationSeconds',
+          'width', 'height', 'fileDeleted', 'watermarkApplied', 'sourceAssetId', 'uploadedAt'
+        ])
+        && data.userId is string
+        && isValidId(data.userId)
+        && data.fileName is string
+        && data.fileName.size() >= 1
+        && data.fileName.size() <= 255
+        && data.mimeType in ['video/mp4', 'video/quicktime', 'video/webm']
+        && data.sizeBytes is int
+        && data.sizeBytes >= 0
+        && data.sizeBytes <= 2147483648
+        && data.durationSeconds is number
+        && data.durationSeconds >= 0
+        && data.durationSeconds <= 86400
+        && (!('width' in data) || (data.width is int && data.width >= 0 && data.width <= 16384))
+        && (!('height' in data) || (data.height is int && data.height >= 0 && data.height <= 16384))
+        && (!('fileDeleted' in data) || data.fileDeleted is bool)
+        && (!('watermarkApplied' in data) || data.watermarkApplied is bool)
+        && (!('sourceAssetId' in data) || (data.sourceAssetId is string && isValidId(data.sourceAssetId)))
+        && data.uploadedAt is timestamp;
+    }
+
+    function isValidPublishJob(data) {
+      return data.keys().hasAll([
+          'userId', 'videoAssetId', 'platform', 'caption', 'hashtags',
+          'scheduledAt', 'status', 'attemptCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'videoAssetId', 'videoFileName', 'platform',
+          'youtubeFormat', 'facebookFormat', 'title', 'caption', 'hashtags',
+          'scheduledAt', 'nextAttemptAt', 'status', 'workspaceId',
+          'createdByUid', 'createdByName', 'createdByEmail',
+          'approvalStatus', 'reviewNote', 'reviewedByUid', 'reviewedByName', 'reviewedAt',
+          'platformPostId', 'platformPostUrl', 'errorMessage', 'attemptCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.userId is string
+        && isValidId(data.userId)
+        && data.videoAssetId is string
+        && isValidId(data.videoAssetId)
+        && (!('videoFileName' in data) || (data.videoFileName is string && data.videoFileName.size() <= 255))
+        && isValidPlatform(data.platform)
+        && (!('youtubeFormat' in data) || data.youtubeFormat in ['shorts', 'video'])
+        && (!('facebookFormat' in data) || data.facebookFormat in ['reels', 'video'])
+        && (!('title' in data) || (data.title is string && data.title.size() <= 120))
+        && data.caption is string
+        && data.caption.size() <= 2200
+        && data.hashtags is list
+        && data.hashtags.size() <= 30
+        && (data.hashtags.size() == 0 || data.hashtags[0] is string)
+        && data.scheduledAt is string
+        && data.scheduledAt.size() <= 64
+        && (!('nextAttemptAt' in data) || data.nextAttemptAt == null || (data.nextAttemptAt is string && data.nextAttemptAt.size() <= 64))
+        && data.status in ['pending_approval', 'changes_requested', 'queued', 'uploading', 'published', 'failed']
+        && (!('workspaceId' in data) || (data.workspaceId is string && isValidId(data.workspaceId)))
+        && (!('createdByUid' in data) || (data.createdByUid is string && isValidId(data.createdByUid)))
+        && (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 120))
+        && (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 254))
+        && (!('approvalStatus' in data) || data.approvalStatus in ['not_required', 'pending', 'approved', 'changes_requested'])
+        && (!('reviewNote' in data) || data.reviewNote == null || (data.reviewNote is string && data.reviewNote.size() <= 1000))
+        && (!('reviewedByUid' in data) || data.reviewedByUid == null || (data.reviewedByUid is string && isValidId(data.reviewedByUid)))
+        && (!('reviewedByName' in data) || data.reviewedByName == null || (data.reviewedByName is string && data.reviewedByName.size() <= 120))
+        && (!('reviewedAt' in data) || data.reviewedAt == null || (data.reviewedAt is string && data.reviewedAt.size() <= 64))
+        && (!('platformPostId' in data) || data.platformPostId == null || (data.platformPostId is string && data.platformPostId.size() <= 256))
+        && (!('platformPostUrl' in data) || data.platformPostUrl == null || (data.platformPostUrl is string && data.platformPostUrl.size() <= 512))
+        && (!('errorMessage' in data) || data.errorMessage == null || (data.errorMessage is string && data.errorMessage.size() <= 1000))
+        && data.attemptCount is int
+        && data.attemptCount >= 0
+        && data.attemptCount <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiCaption(data) {
+      return data.keys().hasAll(['userId', 'videoAssetId', 'platform', 'captionText', 'hashtags', 'generatedAt'])
+        && data.keys().hasOnly(['userId', 'videoAssetId', 'platform', 'captionText', 'hashtags', 'generatedAt'])
+        && data.userId is string
+        && isValidId(data.userId)
+        && data.videoAssetId is string
+        && isValidId(data.videoAssetId)
+        && isValidPlatform(data.platform)
+        && data.captionText is string
+        && data.captionText.size() <= 2200
+        && data.hashtags is list
+        && data.hashtags.size() <= 30
+        && (data.hashtags.size() == 0 || data.hashtags[0] is string)
+        && data.generatedAt is timestamp;
+    }
+
+    function isValidCaptionPreset(data) {
+      return data.keys().hasAll(['userId', 'name', 'platforms', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'name', 'description', 'platforms', 'caption', 'hashtags', 'createdAt', 'updatedAt'])
+        && data.userId is string
+        && isValidId(data.userId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && (!('description' in data) || (data.description is string && data.description.size() <= 200))
+        && data.platforms is list
+        && data.platforms.size() <= 9
+        && (data.platforms.size() == 0 || isValidPlatform(data.platforms[0]))
+        && (!('caption' in data) || (data.caption is string && data.caption.size() <= 2200))
+        && (!('hashtags' in data) || (data.hashtags is string && data.hashtags.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWebhook(data) {
+      return data.keys().hasAll(['userId', 'provider', 'name', 'maskedUrl', 'events', 'enabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId', 'provider', 'name', 'maskedUrl', 'events', 'enabled',
+          'lastStatus', 'lastError', 'lastTriggeredAt', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string
+        && isValidId(data.userId)
+        && data.provider in ['discord', 'slack']
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && data.maskedUrl is string
+        && data.maskedUrl.size() >= 1
+        && data.maskedUrl.size() <= 256
+        && data.events is list
+        && data.events.size() <= 3
+        && (data.events.size() == 0 || data.events[0] in ['queued', 'published', 'failed'])
+        && data.enabled is bool
+        && (!('lastStatus' in data) || data.lastStatus == null || data.lastStatus in ['ok', 'error'])
+        && (!('lastError' in data) || data.lastError == null || (data.lastError is string && data.lastError.size() <= 500))
+        && (!('lastTriggeredAt' in data) || data.lastTriggeredAt == null || (data.lastTriggeredAt is string && data.lastTriggeredAt.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBrandWatermark(data) {
+      return data.keys().hasAll(['userId', 'enabled', 'position', 'scalePercent', 'opacityPercent', 'marginPercent', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId', 'enabled', 'position', 'scalePercent', 'opacityPercent', 'marginPercent',
+          'logoFileName', 'logoMimeType', 'logoBase64', 'updatedAt'
+        ])
+        && data.userId is string
+        && isValidId(data.userId)
+        && data.enabled is bool
+        && data.position in ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center']
+        && data.scalePercent is int
+        && data.scalePercent >= 5
+        && data.scalePercent <= 60
+        && data.opacityPercent is int
+        && data.opacityPercent >= 10
+        && data.opacityPercent <= 100
+        && data.marginPercent is int
+        && data.marginPercent >= 0
+        && data.marginPercent <= 30
+        && (!('logoFileName' in data) || data.logoFileName == null || (data.logoFileName is string && data.logoFileName.size() <= 255))
+        && (!('logoMimeType' in data) || data.logoMimeType == null || data.logoMimeType in ['image/png', 'image/jpeg', 'image/webp'])
+        && (!('logoBase64' in data) || data.logoBase64 == null || (data.logoBase64 is string && data.logoBase64.size() <= 600000))
         && data.updatedAt is timestamp;
     }
 
@@ -78,39 +377,350 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // --- socialConnections: server-only OAuth tokens ---
+    // --- socialConnections: server-only OAuth tokens (NEVER exposed to browser) ---
     match /socialConnections/{connectionId} {
       allow read, write: if false;
     }
 
-    // --- videoAssets: server-managed metadata, owner read-only ---
+    // --- workspaces ---
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && (
+        isOwner(existing().ownerUserId)
+        || isWorkspaceMember(workspaceId)
+      );
+      allow list: if isSignedIn() && resource.data.ownerUserId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && isValidWorkspace(incoming())
+        && incoming().ownerUserId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && isValidWorkspace(incoming())
+        && incoming().ownerUserId == existing().ownerUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update workspace settings (owner or admin)
+          (
+            isWorkspaceAdminOrOwner(workspaceId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'requireApproval', 'updatedAt'])
+          )
+          // Action: Update preview plan & billing cadence (primary owner only)
+          || (
+            isOwner(existing().ownerUserId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'billingCycle', 'planStatus', 'planUpdatedAt', 'planUpdatedByUid', 'updatedAt'])
+            && incoming().planUpdatedByUid == request.auth.uid
+            && incoming().planUpdatedAt == request.time
+            && (!('planStatus' in incoming()) || incoming().planStatus == 'preview')
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && isOwner(existing().ownerUserId)
+        && workspaceId != request.auth.uid;
+    }
+
+    // --- workspaceMembers ---
+    match /workspaceMembers/{memberId} {
+      allow get: if isValidId(memberId) && (
+        isOwner(existing().userId)
+        || isWorkspaceMember(existing().workspaceId)
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || isWorkspaceMember(resource.data.workspaceId)
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(memberId)
+        && isValidWorkspaceMember(incoming())
+        && memberId == incoming().workspaceId + '_' + incoming().userId
+        && incoming().joinedAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Self-register as owner of personal workspace or newly created workspace
+          (
+            incoming().userId == request.auth.uid
+            && incoming().role == 'owner'
+            && (
+              incoming().workspaceId == request.auth.uid
+              || (
+                exists(workspaceDocPath(incoming().workspaceId))
+                && get(workspaceDocPath(incoming().workspaceId)).data.ownerUserId == request.auth.uid
+              )
+            )
+          )
+          // Accept a verified pending invite matching caller email, workspace, and role
+          || (
+            incoming().userId == request.auth.uid
+            && incoming().email == request.auth.token.email
+            && 'inviteId' in incoming()
+            && exists(/databases/$(database)/documents/workspaceInvites/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/workspaceInvites/$(incoming().inviteId)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/workspaceInvites/$(incoming().inviteId)).data.status == 'pending'
+            && get(/databases/$(database)/documents/workspaceInvites/$(incoming().inviteId)).data.workspaceId == incoming().workspaceId
+            && get(/databases/$(database)/documents/workspaceInvites/$(incoming().inviteId)).data.role == incoming().role
+          )
+          // Admin or owner adding a member directly
+          || isWorkspaceAdminOrOwner(incoming().workspaceId)
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(memberId)
+        && isValidWorkspaceMember(incoming())
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().userId == existing().userId
+        && incoming().joinedAt == existing().joinedAt
+        && incoming().updatedAt == request.time
+        && isWorkspaceAdminOrOwner(existing().workspaceId)
+        && (
+          isWorkspaceOwner(existing().workspaceId)
+          || existing().role != 'owner'
+        )
+        && (
+          incoming().role != 'owner'
+          || isWorkspaceOwner(existing().workspaceId)
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'photoURL', 'updatedAt']);
+      allow delete: if isVerifiedUser()
+        && isValidId(memberId)
+        && (
+          (isOwner(existing().userId) && existing().userId != existing().workspaceId)
+          || (
+            isWorkspaceAdminOrOwner(existing().workspaceId)
+            && (isWorkspaceOwner(existing().workspaceId) || existing().role != 'owner')
+          )
+        );
+    }
+
+    // --- workspaceInvites ---
+    match /workspaceInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && (
+        isWorkspaceAdminOrOwner(existing().workspaceId)
+        || (isVerifiedUser() && existing().email == request.auth.token.email)
+      );
+      allow list: if isSignedIn() && (
+        isWorkspaceAdminOrOwner(resource.data.workspaceId)
+        || (request.auth.token.email_verified == true && resource.data.email == request.auth.token.email)
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isValidWorkspaceInvite(incoming())
+        && incoming().invitedByUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceAdminOrOwner(incoming().workspaceId);
+      allow update: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isValidWorkspaceInvite(incoming())
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().invitedByUid == existing().invitedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'pending'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (
+          (isWorkspaceAdminOrOwner(existing().workspaceId) && incoming().status == 'revoked')
+          || (existing().email == request.auth.token.email && incoming().status in ['accepted', 'declined'])
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isWorkspaceAdminOrOwner(existing().workspaceId);
+    }
+
+    // --- videoAssets ---
     match /videoAssets/{assetId} {
-      allow get: if isValidId(assetId)
-        && isSignedIn()
-        && existing().userId == request.auth.uid;
-      allow list: if isSignedIn()
-        && resource.data.userId == request.auth.uid;
-      allow create, update, delete: if false;
+      allow get: if isValidId(assetId) && isWorkspaceMember(existing().userId);
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || isWorkspaceMember(resource.data.userId)
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(assetId)
+        && isValidVideoAsset(incoming())
+        && canCreateJobs(incoming().userId)
+        && incoming().uploadedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(assetId)
+        && isValidVideoAsset(incoming())
+        && canCreateJobs(existing().userId)
+        && incoming().userId == existing().userId
+        && incoming().uploadedAt == existing().uploadedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fileDeleted', 'watermarkApplied']);
+      allow delete: if isVerifiedUser()
+        && isValidId(assetId)
+        && isWorkspaceAdminOrOwner(existing().userId);
     }
 
-    // --- publishJobs: server-managed queue & status lifecycle, owner read-only ---
+    // --- publishJobs ---
     match /publishJobs/{jobId} {
-      allow get: if isValidId(jobId)
-        && isSignedIn()
-        && existing().userId == request.auth.uid;
-      allow list: if isSignedIn()
-        && resource.data.userId == request.auth.uid;
-      allow create, update, delete: if false;
+      allow get: if isValidId(jobId) && isWorkspaceMember(existing().userId);
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || isWorkspaceMember(resource.data.userId)
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(jobId)
+        && isValidPublishJob(incoming())
+        && canCreateJobs(incoming().userId)
+        && (!('createdByUid' in incoming()) || incoming().createdByUid == request.auth.uid)
+        && incoming().status in ['queued', 'pending_approval']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(jobId)
+        && isValidPublishJob(incoming())
+        && incoming().userId == existing().userId
+        && incoming().videoAssetId == existing().videoAssetId
+        && incoming().platform == existing().platform
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Edit draft/queued/pending content or reschedule
+          (
+            canCreateJobs(existing().userId)
+            && !(existing().status in ['published', 'uploading'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'caption', 'hashtags', 'youtubeFormat', 'facebookFormat',
+              'scheduledAt', 'nextAttemptAt', 'updatedAt'
+            ])
+          )
+          // Action: Approve or request changes (reviewer, admin, owner)
+          || (
+            canApproveJobs(existing().userId)
+            && existing().status in ['pending_approval', 'changes_requested']
+            && incoming().status in ['queued', 'changes_requested']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'approvalStatus', 'reviewNote', 'reviewedByUid',
+              'reviewedByName', 'reviewedAt', 'nextAttemptAt', 'updatedAt'
+            ])
+          )
+          // Action: Resubmit for approval after changes requested
+          || (
+            canCreateJobs(existing().userId)
+            && existing().status == 'changes_requested'
+            && incoming().status == 'pending_approval'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'approvalStatus', 'updatedAt'
+            ])
+          )
+          // Action: Retry failed job
+          || (
+            canCreateJobs(existing().userId)
+            && existing().status == 'failed'
+            && incoming().status == 'queued'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'errorMessage', 'nextAttemptAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(jobId)
+        && isWorkspaceMember(existing().userId)
+        && existing().status != 'uploading'
+        && (
+          isWorkspaceAdminOrOwner(existing().userId)
+          || existing().createdByUid == request.auth.uid
+        );
     }
 
-    // --- aiCaptions: server-generated drafts, owner read-only ---
+    // --- aiCaptions ---
     match /aiCaptions/{captionId} {
-      allow get: if isValidId(captionId)
-        && isSignedIn()
-        && existing().userId == request.auth.uid;
-      allow list: if isSignedIn()
-        && resource.data.userId == request.auth.uid;
-      allow create, update, delete: if false;
+      allow get: if isValidId(captionId) && isWorkspaceMember(existing().userId);
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || isWorkspaceMember(resource.data.userId)
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(captionId)
+        && isValidAiCaption(incoming())
+        && canCreateJobs(incoming().userId)
+        && incoming().generatedAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // --- captionPresets ---
+    match /captionPresets/{presetId} {
+      allow get: if isValidId(presetId) && isWorkspaceMember(existing().userId);
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || isWorkspaceMember(resource.data.userId)
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(presetId)
+        && isValidCaptionPreset(incoming())
+        && canCreateJobs(incoming().userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(presetId)
+        && isValidCaptionPreset(incoming())
+        && canCreateJobs(existing().userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'platforms', 'caption', 'hashtags', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(presetId)
+        && canCreateJobs(existing().userId);
+    }
+
+    // --- webhooks (owner/admin only) ---
+    match /webhooks/{webhookId} {
+      allow get: if isValidId(webhookId) && isWorkspaceAdminOrOwner(existing().userId);
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || isWorkspaceAdminOrOwner(resource.data.userId)
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(webhookId)
+        && isValidWebhook(incoming())
+        && isWorkspaceAdminOrOwner(incoming().userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(webhookId)
+        && isValidWebhook(incoming())
+        && isWorkspaceAdminOrOwner(existing().userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'events', 'enabled', 'lastStatus', 'lastError', 'lastTriggeredAt', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(webhookId)
+        && isWorkspaceAdminOrOwner(existing().userId);
+    }
+
+    // --- brandWatermarks ---
+    match /brandWatermarks/{workspaceId} {
+      allow get: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && isValidBrandWatermark(incoming())
+        && incoming().userId == workspaceId
+        && isWorkspaceAdminOrOwner(workspaceId)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && isValidBrandWatermark(incoming())
+        && incoming().userId == existing().userId
+        && isWorkspaceAdminOrOwner(workspaceId)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'enabled', 'position', 'scalePercent', 'opacityPercent', 'marginPercent',
+          'logoFileName', 'logoMimeType', 'logoBase64', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && isWorkspaceAdminOrOwner(workspaceId);
     }
   }
 }

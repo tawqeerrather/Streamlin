@@ -4,7 +4,7 @@ import {
   doc,
   getDoc,
   getDocFromServer,
-  getFirestore,
+  initializeFirestore,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -12,7 +12,11 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  { experimentalAutoDetectLongPolling: true },
+  firebaseConfig.firestoreDatabaseId,
+);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -79,39 +83,47 @@ export async function testConnection(): Promise<void> {
   }
 }
 
+async function syncUserProfileClientSide(user: User): Promise<void> {
+  if (!user.email || !user.emailVerified) return;
+
+  const ref = doc(db, 'users', user.uid);
+  const snap = await getDoc(ref);
+  const displayName = (user.displayName || user.email.split('@')[0] || 'Creator').slice(0, 120);
+  const photoURL = user.photoURL ? user.photoURL.slice(0, 512) : undefined;
+
+  if (!snap.exists()) {
+    await setDoc(ref, {
+      uid: user.uid,
+      email: user.email.slice(0, 254),
+      displayName,
+      ...(photoURL ? { photoURL } : {}),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return;
+  }
+
+  const data = snap.data() || {};
+  const nameChanged = data['displayName'] !== displayName;
+  const photoChanged = Boolean(photoURL && data['photoURL'] !== photoURL);
+  if (nameChanged || photoChanged) {
+    await updateDoc(ref, {
+      displayName,
+      ...(photoURL ? { photoURL } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
 export async function ensureUserProfile(user: User): Promise<void> {
   if (!user.uid || !user.email) return;
-  const userPath = `users/${user.uid}`;
-  const ref = doc(db, 'users', user.uid);
 
   try {
-    const snap = await getDoc(ref);
-    const displayName = (user.displayName || user.email.split('@')[0] || 'Creator').slice(0, 120);
-    const photoURL = user.photoURL ? user.photoURL.slice(0, 512) : undefined;
-
-    if (!snap.exists()) {
-      await setDoc(ref, {
-        uid: user.uid,
-        email: user.email.slice(0, 254),
-        displayName,
-        ...(photoURL ? { photoURL } : {}),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      const data = snap.data();
-      const nameChanged = data['displayName'] !== displayName;
-      const photoChanged = Boolean(photoURL && data['photoURL'] !== photoURL);
-      if (nameChanged || photoChanged) {
-        await updateDoc(ref, {
-          displayName,
-          ...(photoURL ? { photoURL } : {}),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
+    await syncUserProfileClientSide(user);
   } catch (error) {
-    // Surface structured context if rules reject profile write
-    handleFirestoreError(error, OperationType.WRITE, userPath);
+    console.warn(
+      'User profile sync deferred:',
+      error instanceof Error ? error.message : String(error),
+    );
   }
 }

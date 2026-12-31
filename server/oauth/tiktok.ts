@@ -6,7 +6,7 @@ const TIKTOK_TOKEN_URL = 'https://open.tiktokapis.com/v2/oauth/token/';
 const TIKTOK_REVOKE_URL = 'https://open.tiktokapis.com/v2/oauth/revoke/';
 const TIKTOK_USER_INFO_URL = 'https://open.tiktokapis.com/v2/user/info/';
 
-export const TIKTOK_SCOPES = ['user.info.basic', 'video.publish'];
+export const TIKTOK_SCOPES = ['user.info.basic', 'video.publish', 'video.list'];
 
 export interface TikTokAccountResult {
   accessToken: string;

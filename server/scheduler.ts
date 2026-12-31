@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { adminDb } from './firebaseAdmin.ts';
 import { publishJobToPlatform } from './publishers.ts';
-import type { PublishJobRecord, StatusHistoryEvent } from '../src/types.ts';
+import { getDestinationLabel, type PublishJobRecord, type StatusHistoryEvent } from '../src/types.ts';
 
 const POLL_INTERVAL_MS = 15_000;
 const MAX_ATTEMPTS = 3;
@@ -148,7 +148,10 @@ async function processJob(jobId: string): Promise<void> {
         {
           status: 'published',
           timestamp: nowIso,
-          message: `Published successfully to ${job.platform}.`,
+          message: `Published successfully to ${getDestinationLabel(job.platform, {
+            youtubeFormat: job.youtubeFormat,
+            facebookFormat: job.facebookFormat,
+          })}.`,
           attempt: job.attemptCount,
         },
       ],

@@ -135,3 +135,12 @@ export const PLATFORM_CHAR_LIMITS: Record<Platform, number> = {
   threads: 500,
   snapchat: 250,
 };
+
+export function getDestinationLabel(
+  platform: Platform,
+  formats?: { youtubeFormat?: YouTubeFormat; facebookFormat?: FacebookFormat },
+): string {
+  if (platform === 'youtube' && formats?.youtubeFormat === 'shorts') return 'YouTube Shorts';
+  if (platform === 'facebook' && formats?.facebookFormat === 'reels') return 'Facebook Reels';
+  return PLATFORM_LABELS[platform];
+}

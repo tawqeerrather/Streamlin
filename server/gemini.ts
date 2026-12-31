@@ -18,7 +18,7 @@ const PLATFORM_GUIDANCE: Record<Platform, string> = {
   instagram:
     'Instagram Reels: Conversational, thumb-stopping opening line, clean skimmable body copy with a subtle engagement prompt, under 2,200 characters, plus 3 to 8 relevant hashtags.',
   facebook:
-    'Facebook Page video: Friendly, community-first storytelling tone encouraging comments or shares, under 2,200 characters, plus 3 to 8 relevant hashtags.',
+    'Facebook (Reels or Page video): Friendly, community-first storytelling tone encouraging comments or shares, under 2,200 characters, plus 3 to 8 relevant hashtags.',
   tiktok:
     'TikTok: Punchy, high-energy hook in the first line written like a creator speaking directly to camera, concise copy under 2,200 characters, and 3 to 6 niche discovery hashtags.',
   linkedin:
@@ -88,7 +88,7 @@ export async function generatePlatformCaptions(
                 },
                 title: {
                   type: 'string',
-                  description: 'Concise video title under 90 characters (especially for YouTube).',
+                  description: 'Concise video title under 90 characters (used for YouTube, Facebook Page videos, LinkedIn, and Pinterest).',
                 },
                 caption: {
                   type: 'string',

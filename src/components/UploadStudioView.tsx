@@ -13,6 +13,7 @@ import {
   ALL_PLATFORMS,
   PLATFORM_CHAR_LIMITS,
   PLATFORM_LABELS,
+  getDestinationLabel,
   type ConnectionSummary,
   type Platform,
   type PlatformDraftState,
@@ -684,7 +685,14 @@ export function UploadStudioView({
               <span className="text-xs text-[#64748B]">
                 {selectedPlatforms.length === 0
                   ? 'Select at least one platform on the left'
-                  : `Targeting ${selectedPlatforms.map((p) => PLATFORM_LABELS[p]).join(', ')}`}
+                  : `Targeting ${selectedPlatforms
+                      .map((p) =>
+                        getDestinationLabel(p, {
+                          youtubeFormat: drafts[p].youtubeFormat,
+                          facebookFormat: drafts[p].facebookFormat,
+                        }),
+                      )
+                      .join(', ')}`}
               </span>
               <button
                 type="button"
@@ -718,11 +726,10 @@ export function UploadStudioView({
                       <div className="flex items-center gap-2.5">
                         <PlatformIcon platform={platform} className="w-4 h-4 shrink-0" />
                         <h3 className="text-sm font-semibold text-[#0F172A]">
-                          {platform === 'youtube' && draft.youtubeFormat === 'shorts'
-                            ? 'YouTube Shorts'
-                            : platform === 'facebook' && draft.facebookFormat === 'reels'
-                              ? 'Facebook Reels'
-                              : PLATFORM_LABELS[platform]}
+                          {getDestinationLabel(platform, {
+                            youtubeFormat: draft.youtubeFormat,
+                            facebookFormat: draft.facebookFormat,
+                          })}
                         </h3>
                         {draft.aiGenerated && (
                           <span className="text-xs text-[#64748B]">· AI draft</span>
@@ -772,7 +779,10 @@ export function UploadStudioView({
                         rows={4}
                         value={draft.caption}
                         onChange={(e) => updateDraft(platform, { caption: e.target.value })}
-                        placeholder={`Write your ${PLATFORM_LABELS[platform]} caption…`}
+                        placeholder={`Write your ${getDestinationLabel(platform, {
+                          youtubeFormat: draft.youtubeFormat,
+                          facebookFormat: draft.facebookFormat,
+                        })} caption…`}
                         className="w-full px-3 py-2 text-sm bg-white border border-[#E2E8F0] rounded-lg text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none resize-y"
                       />
                     </div>

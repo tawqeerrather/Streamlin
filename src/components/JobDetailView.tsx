@@ -9,7 +9,7 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { PLATFORM_LABELS, type PublishJobRecord } from '../types';
+import { getDestinationLabel, type PublishJobRecord } from '../types';
 import { formatBytes, formatDuration, formatTimestamp, isSafeHttpUrl } from '../lib/format';
 import { PlatformIcon } from './PlatformIcons';
 import { StatusLabel } from './StatusLabel';
@@ -135,11 +135,10 @@ export function JobDetailView({
             <div className="flex items-center gap-2.5 text-xs text-[#64748B]">
               <PlatformIcon platform={job.platform} className="w-4 h-4 shrink-0" />
               <span className="font-medium text-[#0F172A]">
-                {job.platform === 'youtube' && job.youtubeFormat === 'shorts'
-                  ? 'YouTube Shorts'
-                  : job.platform === 'facebook' && job.facebookFormat === 'reels'
-                    ? 'Facebook Reels'
-                    : PLATFORM_LABELS[job.platform]}
+                {getDestinationLabel(job.platform, {
+                  youtubeFormat: job.youtubeFormat,
+                  facebookFormat: job.facebookFormat,
+                })}
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
@@ -189,11 +188,10 @@ export function JobDetailView({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#15803D] bg-white border border-[#86EFAC] hover:bg-[#DCFCE7] rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 View on{' '}
-                {job.platform === 'youtube' && job.youtubeFormat === 'shorts'
-                  ? 'YouTube Shorts'
-                  : job.platform === 'facebook' && job.facebookFormat === 'reels'
-                    ? 'Facebook Reels'
-                    : PLATFORM_LABELS[job.platform]}
+                {getDestinationLabel(job.platform, {
+                  youtubeFormat: job.youtubeFormat,
+                  facebookFormat: job.facebookFormat,
+                })}
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             )}

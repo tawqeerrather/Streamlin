@@ -12,6 +12,7 @@ import {
 import {
   ALL_PLATFORMS,
   PLATFORM_LABELS,
+  getDestinationLabel,
   type ConnectionSummary,
   type JobStatus,
   type Platform,
@@ -372,11 +373,10 @@ export function DashboardView({
                       <div className="inline-flex items-center gap-2 text-[#0F172A]">
                         <PlatformIcon platform={job.platform} className="w-4 h-4 shrink-0" />
                         <span className="text-xs font-medium">
-                          {job.platform === 'youtube' && job.youtubeFormat === 'shorts'
-                            ? 'YouTube Shorts'
-                            : job.platform === 'facebook' && job.facebookFormat === 'reels'
-                              ? 'Facebook Reels'
-                              : PLATFORM_LABELS[job.platform]}
+                          {getDestinationLabel(job.platform, {
+                            youtubeFormat: job.youtubeFormat,
+                            facebookFormat: job.facebookFormat,
+                          })}
                         </span>
                       </div>
                     </td>
